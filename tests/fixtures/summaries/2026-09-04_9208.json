@@ -1,0 +1,17 @@
+{
+  "id": "1545404418579759208",
+  "timestamp": "2026-09-04T12:05:25.615000+00:00",
+  "author": {
+    "id": "1211781489931452447",
+    "username": "Wordle"
+  },
+  "content": "**Your group is on a 20 day streak!** 🔥 Here are yesterday's results:\n👑 5/6: @player5\nX/6: @player2 <@100000000000000007>",
+  "embeds": [],
+  "attachment_count": 1,
+  "mentions": [
+    {
+      "id": "100000000000000007",
+      "username": "player7"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# Files Git must never track
+
+# Secrets: never commit these
+.env
+*.pem
+
+# Real Discord data pulled by scripts/dump_messages.py (has real user ids)
+data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# AWS CDK (Phase 2)
+cdk.out/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

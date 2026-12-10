@@ -1,0 +1,33 @@
+{
+  "id": "1538918977613467668",
+  "timestamp": "2026-08-17T14:34:35.995000+00:00",
+  "author": {
+    "id": "1211781489931452447",
+    "username": "Wordle"
+  },
+  "content": "**Your group is on a 2 day streak!** 🔥 Here are yesterday's results:\n👑 4/6: <@100000000000000005>\n5/6: <@100000000000000004>\n6/6: <@100000000000000002>\nX/6: <@100000000000000003> <@100000000000000001>",
+  "embeds": [],
+  "attachment_count": 1,
+  "mentions": [
+    {
+      "id": "100000000000000001",
+      "username": "player1"
+    },
+    {
+      "id": "100000000000000002",
+      "username": "player2"
+    },
+    {
+      "id": "100000000000000003",
+      "username": "player3"
+    },
+    {
+      "id": "100000000000000004",
+      "username": "player4"
+    },
+    {
+      "id": "100000000000000005",
+      "username": "player5"
+    }
+  ]
+}

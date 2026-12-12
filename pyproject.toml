@@ -7,7 +7,9 @@ name = "wordbot"
 version = "0.1.0"
 description = "Wordle analytics for Discord servers, running on AWS"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "tzdata>=2024.1",  # timezone data; Windows has none built in
+]
 
 [project.optional-dependencies]
 dev = [

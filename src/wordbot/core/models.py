@@ -58,3 +58,7 @@ class DailySummary:
     group_streak: int | None
     results: tuple[Result, ...]
     usernames: dict[str, str] = field(default_factory=dict)  # user ID -> username
+    # user ID -> the name Discord shows (global_name, or the username if there is none).
+    # A player who appears as plain text @name is shown by this name, so identity.py
+    # uses it to match them back to their user ID.
+    display_names: dict[str, str] = field(default_factory=dict)

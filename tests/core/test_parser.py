@@ -72,6 +72,20 @@ def test_posted_just_after_midnight_reports_the_day_before():
     assert summary.puzzle_number == 1960
     assert summary.group_streak == 78
     assert summary.usernames == {uid(2): "player2", uid(5): "player5"}
+    assert summary.display_names == {uid(2): "player2", uid(5): "player5"}
+
+
+def test_display_name_is_global_name_or_else_username():
+    message = {
+        "id": "1",
+        "timestamp": "2026-12-02T15:00:00+00:00",
+        "content": "On a 1 day streak! Here are yesterday's results:\n👑 3/6: <@1> <@2>",
+        "mentions": [
+            {"id": "1", "username": "tobi_t", "global_name": "Tobi T"},
+            {"id": "2", "username": "kemi", "global_name": None},
+        ],
+    }
+    assert parse_summary(message).display_names == {"1": "Tobi T", "2": "kemi"}
 
 
 def test_two_players_share_the_crown():

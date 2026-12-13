@@ -97,6 +97,7 @@ def parse_summary(message: dict, timezone: ZoneInfo = DEFAULT_TIMEZONE) -> Daily
         raise SummaryParseError(f"Summary {message.get('id')} has no score lines")
 
     posted_at = datetime.fromisoformat(message["timestamp"])
+    mentions = message.get("mentions", [])
     game_date = game_date_for(posted_at, timezone)
     return DailySummary(
         message_id=message["id"],
@@ -105,5 +106,6 @@ def parse_summary(message: dict, timezone: ZoneInfo = DEFAULT_TIMEZONE) -> Daily
         puzzle_number=puzzle_number(game_date),
         group_streak=streak,
         results=tuple(results),
-        usernames={m["id"]: m.get("username", "") for m in message.get("mentions", [])},
+        usernames={m["id"]: m.get("username", "") for m in mentions},
+        display_names={m["id"]: m.get("global_name") or m.get("username", "") for m in mentions},
     )

@@ -1,4 +1,4 @@
-"""Makes src/wordbot an importable Python package and records its version. 
+"""Makes src/wordbot an importable Python package and records its version.
 Code lives under src/ so tests run against the installed package, not loose files.
 """
 

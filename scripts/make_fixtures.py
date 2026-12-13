@@ -7,10 +7,14 @@ Step 2, save the ones you want (numbers from the list), or the suggested set:
     python scripts/make_fixtures.py --pick 1,4,9,12
     python scripts/make_fixtures.py --pick suggested
 
+After changing what a fixture keeps, rewrite the fixtures you already have:
+    python scripts/make_fixtures.py --refresh
+
 Redaction: every user ID becomes a fake ID (the first person seen becomes
 100000000000000001, the next ...002, and so on, the same person always getting the
-same fake), and usernames become player1, player2, ... Scores, dates, streaks and
-the Wordle app's own ID are kept. Only the fields the parser needs are copied.
+same fake), and usernames and display names become player1, player2, ... Scores,
+dates, streaks and the Wordle app's own ID are kept. Only the fields the parser
+needs are copied.
 """
 
 from __future__ import annotations
@@ -151,10 +155,51 @@ def to_fixture(message: dict, redactor: Redactor) -> dict:
         "embeds": redactor.scrub(message.get("embeds", [])),
         "attachment_count": len(message.get("attachments", [])),
         "mentions": [
-            {"id": redactor.fake_id(u["id"]), "username": redactor.text(u.get("username", ""))}
+            {
+                "id": redactor.fake_id(u["id"]),
+                "username": redactor.text(u.get("username", "")),
+                # the name Discord shows; a plain-text @name in a summary is this name
+                "global_name": redactor.text(u["global_name"]) if u.get("global_name") else None,
+            }
             for u in message.get("mentions", [])
         ],
     }
+
+
+def without_new_fields(fixture: dict) -> dict:
+    """A fixture minus the fields --refresh is allowed to add, for comparing old and new."""
+    copy = json.loads(json.dumps(fixture))
+    for mention in copy.get("mentions", []):
+        mention.pop("global_name", None)
+    return copy
+
+
+def write_fixture(path: Path, fixture: dict) -> None:
+    path.write_text(json.dumps(fixture, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def refresh(out: Path, summaries: list[dict], redactor: Redactor) -> None:
+    """Rewrite each existing fixture from the dump, keeping its fake IDs.
+
+    Refuses to write a fixture if anything other than the newly added fields would
+    change, e.g. because the dump was re-run and people got different fake IDs.
+    """
+    by_id = {m["id"]: m for m in summaries}
+    written = 0
+    for path in sorted(out.glob("*.json")):
+        old = json.loads(path.read_text(encoding="utf-8"))
+        message = by_id.get(old["id"])
+        if message is None:
+            print(f"  skipped {path.name}: message {old['id']} is not in the dump")
+            continue
+        new = to_fixture(message, redactor)
+        if without_new_fields(new) != without_new_fields(old):
+            print(f"  skipped {path.name}: it would change beyond the new fields")
+            continue
+        write_fixture(path, new)
+        written += 1
+        print(f"  refreshed {path.name}")
+    print(f"\n{written} fixtures refreshed. Check the diff before committing.")
 
 
 def main() -> None:
@@ -170,6 +215,9 @@ def main() -> None:
     )
     parser.add_argument("--pick", help="numbers from the list, comma-separated, or 'suggested'")
     parser.add_argument("--out", type=Path, default=Path("tests/fixtures/summaries"))
+    parser.add_argument(
+        "--refresh", action="store_true", help="rewrite the fixtures already in --out"
+    )
     args = parser.parse_args()
 
     if not args.channel:
@@ -186,15 +234,11 @@ def main() -> None:
     if not summaries:
         sys.exit(f"No messages from author {app_id} in the dump.")
 
-    if not args.pick:
+    if not args.pick and not args.refresh:
         print_list(summaries)
         print("Next: run again with --pick 1,2,3 or --pick suggested")
         return
 
-    if args.pick == "suggested":
-        numbers = suggest(summaries)
-    else:
-        numbers = [int(n) for n in args.pick.split(",") if n.strip()]
     redactor = Redactor(keep_ids={app_id})
     # Learn every person in the whole dump first, so a name is caught in any fixture
     for message in messages:
@@ -202,12 +246,20 @@ def main() -> None:
             redactor.learn(message["author"])
         for user in message.get("mentions", []):
             redactor.learn(user)
+
+    if args.refresh:
+        refresh(args.out, summaries, redactor)
+        return
+
+    if args.pick == "suggested":
+        numbers = suggest(summaries)
+    else:
+        numbers = [int(n) for n in args.pick.split(",") if n.strip()]
     args.out.mkdir(parents=True, exist_ok=True)
     for n in numbers:
         message = summaries[n - 1]
-        fixture = to_fixture(message, redactor)
         path = args.out / f"{message['timestamp'][:10]}_{message['id'][-4:]}.json"
-        path.write_text(json.dumps(fixture, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_fixture(path, to_fixture(message, redactor))
         print(f"  wrote {path}")
     print(
         f"\n{len(numbers)} fixtures written, {len(redactor.ids)} people replaced. "

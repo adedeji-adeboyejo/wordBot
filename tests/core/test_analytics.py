@@ -266,11 +266,18 @@ def test_empty_history():
 # --- the real fixtures -------------------------------------------------------
 
 
-def test_real_group_streak_never_broke_from_august_to_november():
-    # 2 days on 16 Aug, 20 on 3 Sep, 78 on 31 Oct, 108 on 30 Nov: each gap matches the
-    # days between, which also confirms the parser's game-day rule
-    streak = group_streak(prepare(fixture_summaries()))
-    assert (streak.current, streak.longest, streak.breaks) == (108, 108, ())
+def test_real_group_streak_never_broke():
+    # Each fixture's streak number is the previous one plus the days between them
+    # (2 on 16 Aug, 20 on 3 Sep, 78 on 31 Oct, 108 on 30 Nov), which also confirms the
+    # parser's game-day rule. Checked as rules, not fixed numbers, so adding a newer
+    # fixture keeps this passing. A fixture from a day the streak really broke would
+    # fail the first assert: then list that break here instead.
+    summaries = prepare(fixture_summaries())
+    streak = group_streak(summaries)
+
+    assert streak.breaks == ()
+    assert streak.current == summaries[-1].group_streak  # the newest fixture's number
+    assert streak.longest == streak.current  # with no break, today's streak is the longest
 
 
 def test_real_player_stats_include_days_shown_as_a_plain_name():

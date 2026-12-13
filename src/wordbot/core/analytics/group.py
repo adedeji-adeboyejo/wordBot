@@ -1,4 +1,8 @@
-"""Group stats: leaderboards, the group streak, and participation."""
+"""Group stats: leaderboards, the group streak, and participation.
+
+Leaderboards and participation cover a calendar period (see history.period_bounds)
+and carry its first and last day, so every reply can say which dates it covers.
+"""
 
 from __future__ import annotations
 
@@ -6,30 +10,53 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from wordbot.core.analytics.history import Period, latest_day, window
-from wordbot.core.analytics.players import player_stats
+from wordbot.core.analytics.history import (
+    Period,
+    latest_day,
+    minimum_games,
+    period_bounds,
+    window,
+)
+from wordbot.core.analytics.players import display_name, player_stats
+from wordbot.core.identity import latest_names
 from wordbot.core.models import DailySummary
-
-# Fewest games needed to appear on the average leaderboard, so one lucky 2/6 can't top it.
-# Starting guesses: tune them once the real history is in (scripts/stats_report.py).
-DEFAULT_MIN_GAMES = {"week": 4, "month": 12, "all": 20}
 
 
 @dataclass(frozen=True)
 class AverageRow:
     rank: int  # players with the same average share a rank: 1, 1, 3
     key: str
+    name: str
     played: int
-    average_guesses: float
+    average_guesses: float  # a fail counts as 7
     solve_rate: float
+
+
+@dataclass(frozen=True)
+class AverageLeaderboard:
+    period: Period
+    start: date | None  # first day covered (None when there's no data)
+    end: date | None  # last day covered
+    min_games: int  # games needed to be ranked
+    rows: tuple[AverageRow, ...]
+    not_ranked: tuple[tuple[str, int], ...]  # (name, games) of players below min_games
 
 
 @dataclass(frozen=True)
 class CrownRow:
     rank: int
     key: str
+    name: str
     crowns: int
-    played: int
+    played: int  # crowns are shown against this, e.g. 10/40
+
+
+@dataclass(frozen=True)
+class CrownLeaderboard:
+    period: Period
+    start: date | None
+    end: date | None
+    rows: tuple[CrownRow, ...]
 
 
 @dataclass(frozen=True)
@@ -48,12 +75,22 @@ class GroupStreak:
 
 
 @dataclass(frozen=True)
+class ActivityRow:
+    key: str
+    name: str
+    games: int
+
+
+@dataclass(frozen=True)
 class Participation:
+    period: Period
+    start: date | None
+    end: date | None
     days: int  # game days with a summary
     players_per_day: tuple[tuple[date, int], ...]
     average_players: float
     busiest_day: tuple[date, int] | None
-    games_by_player: tuple[tuple[str, int], ...]  # most active first
+    activity: tuple[ActivityRow, ...]  # everyone who played, most active first
 
 
 def ranked(sort_values: list) -> list[int]:
@@ -69,31 +106,53 @@ def average_leaderboard(
     period: Period = "all",
     as_of: date | None = None,
     min_games: int | None = None,
-) -> list[AverageRow]:
+) -> AverageLeaderboard:
     """Lowest average guesses first (fails count as 7), among players with enough games."""
-    min_games = DEFAULT_MIN_GAMES[period] if min_games is None else min_games
-    in_period = window(summaries, period, as_of)
-    stats = [s for s in player_stats(in_period).values() if s.played >= min_games]
-    stats.sort(key=lambda s: (round(s.average_guesses, 9), -s.played, s.key))
-    ranks = ranked([round(s.average_guesses, 9) for s in stats])
-    return [
-        AverageRow(rank, s.key, s.played, s.average_guesses, s.solve_rate)
-        for rank, s in zip(ranks, stats, strict=True)
-    ]
+    bounds = period_bounds(summaries, period, as_of)
+    if bounds is None:
+        return AverageLeaderboard(period, None, None, min_games or 1, (), ())
+    start, end = bounds
+    min_games = minimum_games(period, start, end) if min_games is None else min_games
+    stats = player_stats(window(summaries, period, end), names=latest_names(summaries))
+    qualified = [s for s in stats.values() if s.played >= min_games]
+    qualified.sort(key=lambda s: (round(s.average_guesses, 9), -s.played, s.key))
+    ranks = ranked([round(s.average_guesses, 9) for s in qualified])
+    below = [s for s in stats.values() if s.played < min_games]
+    below.sort(key=lambda s: (-s.played, s.key))
+    return AverageLeaderboard(
+        period=period,
+        start=start,
+        end=end,
+        min_games=min_games,
+        rows=tuple(
+            AverageRow(rank, s.key, s.name, s.played, s.average_guesses, s.solve_rate)
+            for rank, s in zip(ranks, qualified, strict=True)
+        ),
+        not_ranked=tuple((s.name, s.played) for s in below),
+    )
 
 
 def crown_leaderboard(
     summaries: list[DailySummary], period: Period = "all", as_of: date | None = None
-) -> list[CrownRow]:
+) -> CrownLeaderboard:
     """Most crowns first; on a tie, fewer games played (a better crown rate) comes first."""
-    stats = [s for s in player_stats(window(summaries, period, as_of)).values() if s.crowns]
-    stats.sort(key=lambda s: (-s.crowns, s.played, s.key))
-    ranks = ranked([s.crowns for s in stats])
-    return [CrownRow(rank, s.key, s.crowns, s.played) for rank, s in zip(ranks, stats, strict=True)]
+    bounds = period_bounds(summaries, period, as_of)
+    if bounds is None:
+        return CrownLeaderboard(period, None, None, ())
+    start, end = bounds
+    stats = player_stats(window(summaries, period, end), names=latest_names(summaries))
+    crowned = [s for s in stats.values() if s.crowns]
+    crowned.sort(key=lambda s: (-s.crowns, s.played, s.key))
+    ranks = ranked([s.crowns for s in crowned])
+    rows = tuple(
+        CrownRow(rank, s.key, s.name, s.crowns, s.played)
+        for rank, s in zip(ranks, crowned, strict=True)
+    )
+    return CrownLeaderboard(period, start, end, rows)
 
 
 def group_streak(summaries: list[DailySummary], as_of: date | None = None) -> GroupStreak:
-    """The group streak, read from the number the Wordle app posts each day.
+    """The group (channel) streak, read from the number the Wordle app posts each day.
 
     A break is where the number drops instead of rising by the days that passed.
     If days are missing from the archive but the number rose to match, the streak held.
@@ -123,14 +182,23 @@ def group_streak(summaries: list[DailySummary], as_of: date | None = None) -> Gr
 def participation(
     summaries: list[DailySummary], period: Period = "all", as_of: date | None = None
 ) -> Participation:
-    """How many play each day, and who plays most and least."""
-    in_period = window(summaries, period, as_of)
+    """How many play each day, and everyone ranked from most to least active."""
+    bounds = period_bounds(summaries, period, as_of)
+    start, end = bounds if bounds else (None, None)
+    in_period = window(summaries, period, end) if bounds else []
     per_day = tuple((s.game_date, len(s.results)) for s in in_period)
     counts = Counter(r.player.key for s in in_period for r in s.results)
+    names = latest_names(summaries)
     return Participation(
+        period=period,
+        start=start,
+        end=end,
         days=len(per_day),
         players_per_day=per_day,
         average_players=sum(n for _, n in per_day) / len(per_day) if per_day else 0.0,
         busiest_day=max(per_day, key=lambda d: d[1], default=None),
-        games_by_player=tuple(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        activity=tuple(
+            ActivityRow(key, display_name(key, names), games)
+            for key, games in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
     )

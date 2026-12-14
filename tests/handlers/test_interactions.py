@@ -1,0 +1,90 @@
+"""The Lambda behind POST /interactions, called with API Gateway HTTP API events."""
+
+import base64
+import json
+
+import pytest
+from nacl.signing import SigningKey
+
+from wordbot.handlers.interactions import handler
+
+KEY = SigningKey.generate()
+TIMESTAMP = "1765650000"
+PING_ID = str(((1_765_650_000_000 - 1_420_070_400_000) << 22) + 1)
+
+
+@pytest.fixture(autouse=True)
+def public_key(monkeypatch):
+    monkeypatch.setenv("DISCORD_PUBLIC_KEY", KEY.verify_key.encode().hex())
+
+
+def event(payload: dict, *, key=KEY, base64_body=False, sign_body=None) -> dict:
+    """An HTTP API (payload 2.0) event as API Gateway would send it: lowercase headers."""
+    body = json.dumps(payload)
+    signature = key.sign((TIMESTAMP + (sign_body or body)).encode()).signature.hex()
+    return {
+        "version": "2.0",
+        "headers": {"x-signature-ed25519": signature, "x-signature-timestamp": TIMESTAMP},
+        "body": base64.b64encode(body.encode()).decode() if base64_body else body,
+        "isBase64Encoded": base64_body,
+    }
+
+
+def call(evt: dict) -> tuple[int, dict]:
+    response = handler(evt, None)
+    assert response["headers"]["content-type"] == "application/json"
+    return response["statusCode"], json.loads(response["body"])
+
+
+def test_ping_gets_a_pong():
+    # Discord sends this when you save the Interactions Endpoint URL
+    assert call(event({"type": 1})) == (200, {"type": 1})
+
+
+def test_wordbot_ping_gets_a_reply():
+    interaction = {
+        "id": PING_ID,
+        "type": 2,
+        "guild_id": "999",
+        "data": {"name": "wordbot", "type": 1, "options": [{"name": "ping", "type": 1}]},
+    }
+    status, body = call(event(interaction))
+
+    assert status == 200
+    assert body["type"] == 4
+    assert body["data"]["content"].startswith("Pong.")
+
+
+def test_a_bad_signature_is_refused_with_401():
+    status, body = call(event({"type": 1}, key=SigningKey.generate()))
+    assert status == 401
+
+
+def test_a_body_changed_after_signing_is_refused():
+    status, _ = call(event({"type": 1}, sign_body='{"type": 2}'))
+    assert status == 401
+
+
+def test_missing_signature_headers_are_refused():
+    evt = event({"type": 1})
+    evt["headers"] = {}
+    assert call(evt)[0] == 401
+
+
+def test_headers_in_any_case_still_work():
+    evt = event({"type": 1})
+    evt["headers"] = {k.title(): v for k, v in evt["headers"].items()}
+    assert call(evt) == (200, {"type": 1})
+
+
+def test_a_base64_body_is_decoded_before_checking():
+    assert call(event({"type": 1}, base64_body=True)) == (200, {"type": 1})
+
+
+def test_an_interaction_type_we_dont_handle_gets_400():
+    assert call(event({"type": 3, "id": PING_ID}))[0] == 400
+
+
+def test_a_missing_public_key_is_a_server_error_not_a_crash(monkeypatch):
+    monkeypatch.delenv("DISCORD_PUBLIC_KEY")
+    assert call(event({"type": 1}))[0] == 500

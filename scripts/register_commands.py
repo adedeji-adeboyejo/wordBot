@@ -14,33 +14,14 @@ Needs in .env: DISCORD_BOT_TOKEN, DISCORD_APPLICATION_ID, and DISCORD_GUILD_ID
 from __future__ import annotations
 
 import argparse
-import os
 import sys
-from pathlib import Path
 
 import requests
 
 from wordbot.commands.definitions import COMMANDS
+from wordbot.envcheck import load_dotenv, require
 
 API = "https://discord.com/api/v10"
-
-
-def load_dotenv(path: Path = Path(".env")) -> None:
-    """Copy KEY=value lines from .env into environment variables (if not already set)."""
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
-
-def require(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        sys.exit(f"{name} is missing. Add it to .env (see .env.example).")
-    return value
 
 
 def main() -> None:

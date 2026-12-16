@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from collections import Counter
@@ -25,21 +24,11 @@ from pathlib import Path
 
 import requests
 
+from wordbot.envcheck import load_dotenv, optional, require
+
 API_BASE = "https://discord.com/api/v10"
 PAGE_SIZE = 100  # Discord's maximum per request
 USER_AGENT = "DiscordBot (https://github.com/wordbot, 0.1.0)"
-
-
-def load_dotenv(path: Path = Path(".env")) -> None:
-    """Copy KEY=value lines from .env into environment variables (if not already set)."""
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def make_session(token: str) -> requests.Session:
@@ -146,16 +135,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Save a Discord channel's messages as JSON files.")
     parser.add_argument(
         "--channel",
-        default=os.environ.get("WORDLE_CHANNEL_ID"),
+        default=optional("WORDLE_CHANNEL_ID"),
         help="channel id (defaults to WORDLE_CHANNEL_ID in .env)",
     )
     parser.add_argument("--limit", type=int, default=500, help="most messages to fetch")
     parser.add_argument("--out", type=Path, default=Path("data/raw"), help="output folder")
     args = parser.parse_args()
 
-    token = os.environ.get("DISCORD_BOT_TOKEN")
-    if not token:
-        sys.exit("DISCORD_BOT_TOKEN is missing. Copy .env.example to .env and fill it in.")
+    token = require("DISCORD_BOT_TOKEN")
     if not args.channel:
         sys.exit("No channel id. Pass --channel or set WORDLE_CHANNEL_ID in .env.")
 

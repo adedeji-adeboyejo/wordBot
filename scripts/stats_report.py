@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -26,16 +25,7 @@ from wordbot.core.analytics import (
     prepare,
 )
 from wordbot.core.parser import SummaryParseError, parse_summary
-
-
-def load_dotenv(path: Path = Path(".env")) -> None:
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+from wordbot.envcheck import load_dotenv, optional
 
 
 def is_from_wordle_app(message: dict, app_id: str | None) -> bool:
@@ -114,9 +104,9 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     load_dotenv()
     parser = argparse.ArgumentParser(description="Print wordbot's stats for the dumped history.")
-    parser.add_argument("--channel", default=os.environ.get("WORDLE_CHANNEL_ID"))
+    parser.add_argument("--channel", default=optional("WORDLE_CHANNEL_ID"))
     parser.add_argument("--raw", type=Path, default=Path("data/raw"))
-    parser.add_argument("--app-id", default=os.environ.get("WORDLE_APP_ID"))
+    parser.add_argument("--app-id", default=optional("WORDLE_APP_ID"))
     parser.add_argument("--as-of", type=date.fromisoformat, help="last game day to count")
     args = parser.parse_args()
     if not args.channel:

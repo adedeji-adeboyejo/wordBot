@@ -21,25 +21,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from pathlib import Path
+
+from wordbot.envcheck import load_dotenv, optional
 
 SNOWFLAKE = re.compile(r"\d{17,20}")
 MENTION = re.compile(r"<@!?(\d{17,20})>")
 STREAK = re.compile(r"(\d+)\s*day streak", re.IGNORECASE)
 URL_KEYS = {"url", "proxy_url", "icon_url", "proxy_icon_url"}
-
-
-def load_dotenv(path: Path = Path(".env")) -> None:
-    if not path.exists():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def load_messages(raw_dir: Path) -> list[dict]:
@@ -206,11 +197,11 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     load_dotenv()
     parser = argparse.ArgumentParser(description="Save redacted Wordle summaries as fixtures.")
-    parser.add_argument("--channel", default=os.environ.get("WORDLE_CHANNEL_ID"))
+    parser.add_argument("--channel", default=optional("WORDLE_CHANNEL_ID"))
     parser.add_argument("--raw", type=Path, default=Path("data/raw"))
     parser.add_argument(
         "--app-id",
-        default=os.environ.get("WORDLE_APP_ID"),
+        default=optional("WORDLE_APP_ID"),
         help="the Wordle app's user id (guessed from the dump if left out)",
     )
     parser.add_argument("--pick", help="numbers from the list, comma-separated, or 'suggested'")

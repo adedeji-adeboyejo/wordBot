@@ -1,10 +1,11 @@
-"""The AWS resources for wordbot. Phase 2: one Lambda behind one HTTP API route.
+"""The AWS resources for wordbot, all in one stack.
 
     Discord --POST /interactions--> API Gateway (HTTP API) --> Lambda (interactions)
-                                                                  |
-                                                       CloudWatch Logs (14 days)
 
-Later phases add the collector, S3, the parser and DynamoDB to this same stack.
+    S3 archive (raw/...json) --new file--> Lambda (parser) --> DynamoDB table "wordbot"
+
+Every Lambda logs to its own CloudWatch log group, kept 14 days. Phase 3b adds the
+collector, which fills the archive every hour; Phase 3c adds setup and the backfill.
 """
 
 from __future__ import annotations
@@ -19,11 +20,16 @@ import aws_cdk as cdk
 import jsii
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as integrations
+from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
+from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_s3_notifications as s3n
 from constructs import Construct
 
 REPO = Path(__file__).resolve().parent.parent
+TABLE_NAME = "wordbot"
+REGISTERED_INDEX = "Registered"  # must match wordbot.adapters.store_dynamo
 RUNTIME = lambda_.Runtime.PYTHON_3_14
 ARCHITECTURE = lambda_.Architecture.ARM_64  # Graviton: cheaper per millisecond than x86
 WHEEL_PLATFORM = "manylinux2014_aarch64"  # pip's name for Linux on ARM, to match
@@ -77,26 +83,15 @@ def lambda_code() -> lambda_.Code:
 class WordbotStack(cdk.Stack):
     def __init__(self, scope: Construct, construct_id: str, *, public_key: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        self.code = lambda_code()  # built once, shared by every function
 
-        log_group = logs.LogGroup(
-            self,
-            "InteractionsLogs",
-            retention=logs.RetentionDays.TWO_WEEKS,
-            removal_policy=cdk.RemovalPolicy.DESTROY,
-        )
-
-        interactions = lambda_.Function(
-            self,
+        # --- Slash commands (Phase 2) ---
+        interactions, interactions_logs = self.python_function(
             "Interactions",
             description="Answers wordbot's slash commands",
-            runtime=RUNTIME,
-            architecture=ARCHITECTURE,
             handler="wordbot.handlers.interactions.handler",
-            code=lambda_code(),
-            memory_size=256,
             timeout=cdk.Duration.seconds(5),  # Discord gives up after 3 seconds anyway
             environment={"DISCORD_PUBLIC_KEY": public_key},  # a public key: safe here
-            log_group=log_group,
         )
 
         api = apigw.HttpApi(self, "Api", description="Discord interactions endpoint for wordbot")
@@ -112,15 +107,94 @@ class WordbotStack(cdk.Stack):
             throttling_rate_limit=10, throttling_burst_limit=20
         )
 
-        cdk.CfnOutput(
+        # --- Storage (Phase 3a) ---
+        # Both are kept if the stack is deleted: the archive is the backup, and the table
+        # can be rebuilt from it.
+        archive = s3.Bucket(
             self,
-            "InteractionsEndpointUrl",
-            value=f"{api.url}interactions",
-            description="Paste into Discord Developer Portal > General Information",
+            "Archive",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            removal_policy=cdk.RemovalPolicy.RETAIN,
         )
-        cdk.CfnOutput(
+
+        table = dynamodb.Table(
             self,
-            "LogGroupName",
-            value=log_group.log_group_name,
-            description="aws logs tail <this> --since 10m --profile wordbot",
+            "Table",
+            table_name=TABLE_NAME,
+            partition_key=dynamodb.Attribute(name="PK", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="SK", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=cdk.RemovalPolicy.RETAIN,
         )
+        # Only config rows carry `registered`, so this index lists one entry per server
+        table.add_global_secondary_index(
+            index_name=REGISTERED_INDEX,
+            partition_key=dynamodb.Attribute(name="registered", type=dynamodb.AttributeType.STRING),
+            projection_type=dynamodb.ProjectionType.ALL,
+        )
+
+        # --- Parser (Phase 3a): each new archive file becomes rows ---
+        parser, parser_logs = self.python_function(
+            "Parser",
+            description="Parses archived Wordle messages into DynamoDB rows",
+            handler="wordbot.handlers.parser_fn.handler",
+            timeout=cdk.Duration.seconds(30),
+            environment={"TABLE_NAME": table.table_name},
+        )
+        archive.grant_read(parser)
+        table.grant_read_write_data(parser)
+        archive.add_event_notification(
+            s3.EventType.OBJECT_CREATED,
+            s3n.LambdaDestination(parser),
+            s3.NotificationKeyFilter(prefix="raw/", suffix=".json"),
+        )
+
+        # --- Printed after every deploy ---
+        outputs = {
+            "InteractionsEndpointUrl": (
+                f"{api.url}interactions",
+                "Paste into Discord Developer Portal > General Information",
+            ),
+            "LogGroupName": (
+                interactions_logs.log_group_name,
+                "aws logs tail <this> --since 10m --profile wordbot",
+            ),
+            "BucketName": (archive.bucket_name, "The S3 archive of raw Wordle messages"),
+            "TableName": (table.table_name, "The DynamoDB table"),
+            "ParserLogGroupName": (parser_logs.log_group_name, "The parser's logs"),
+        }
+        for name, (value, description) in outputs.items():
+            cdk.CfnOutput(self, name, value=value, description=description)
+
+    def python_function(
+        self,
+        name: str,
+        *,
+        description: str,
+        handler: str,
+        timeout: cdk.Duration,
+        environment: dict[str, str],
+    ) -> tuple[lambda_.Function, logs.LogGroup]:
+        """A Lambda running wordbot's code, with its own log group kept 14 days."""
+        log_group = logs.LogGroup(
+            self,
+            f"{name}Logs",
+            retention=logs.RetentionDays.TWO_WEEKS,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+        function = lambda_.Function(
+            self,
+            name,
+            description=description,
+            runtime=RUNTIME,
+            architecture=ARCHITECTURE,
+            handler=handler,
+            code=self.code,
+            memory_size=256,
+            timeout=timeout,
+            environment=environment,
+            log_group=log_group,
+        )
+        return function, log_group

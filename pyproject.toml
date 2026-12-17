@@ -17,6 +17,8 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "requests>=2.32",
+    "boto3>=1.35",  # AWS from scripts and tests; Lambda's runtime already has it
+    "moto[dynamodb,s3,ssm]>=5",  # fakes AWS in tests, so they run offline
 ]
 infra = [  # the AWS CDK, to build and deploy the stack in infra/
     "aws-cdk-lib>=2.230",

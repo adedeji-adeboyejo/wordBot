@@ -23,18 +23,102 @@ def template() -> Template:
     return Template.from_stack(stack)
 
 
-def test_one_lambda_on_python_314_arm(template):
-    template.resource_count_is("AWS::Lambda::Function", 1)
+def wordbot_functions(template) -> dict[str, dict]:
+    """Our Lambdas by handler (the CDK adds a small one of its own for the S3 trigger)."""
+    functions = template.find_resources("AWS::Lambda::Function")
+    props = [f["Properties"] for f in functions.values()]
+    return {p["Handler"]: p for p in props if p.get("Handler", "").startswith("wordbot.")}
+
+
+def test_our_lambdas_are_the_interactions_and_parser_ones(template):
+    assert set(wordbot_functions(template)) == {
+        "wordbot.handlers.interactions.handler",
+        "wordbot.handlers.parser_fn.handler",
+    }
+
+
+def test_every_lambda_runs_python_314_on_arm(template):
+    for props in wordbot_functions(template).values():
+        assert props["Runtime"] == "python3.14"
+        assert props["Architectures"] == ["arm64"]
+        assert props["MemorySize"] == 256
+
+
+def test_interactions_lambda(template):
     template.has_resource_properties(
         "AWS::Lambda::Function",
         {
-            "Runtime": "python3.14",
-            "Architectures": ["arm64"],
             "Handler": "wordbot.handlers.interactions.handler",
             "Timeout": 5,
             "Environment": {"Variables": {"DISCORD_PUBLIC_KEY": "ab" * 32}},
         },
     )
+
+
+def test_parser_lambda_knows_the_table(template):
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Handler": "wordbot.handlers.parser_fn.handler",
+            "Timeout": 30,
+            "Environment": {"Variables": {"TABLE_NAME": Match.any_value()}},
+        },
+    )
+
+
+def test_archive_bucket_is_private_and_kept(template):
+    template.has_resource(
+        "AWS::S3::Bucket",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {
+                "PublicAccessBlockConfiguration": {
+                    "BlockPublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "IgnorePublicAcls": True,
+                    "RestrictPublicBuckets": True,
+                }
+            },
+        },
+    )
+    template.resource_count_is("AWS::S3::BucketPolicy", 1)  # denies plain-HTTP requests
+
+
+def test_table_matches_the_data_model_and_is_kept(template):
+    template.has_resource(
+        "AWS::DynamoDB::Table",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {
+                "TableName": "wordbot",
+                "BillingMode": "PAY_PER_REQUEST",
+                "KeySchema": [
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                "GlobalSecondaryIndexes": [
+                    Match.object_like(
+                        {
+                            "IndexName": "Registered",
+                            "KeySchema": [{"AttributeName": "registered", "KeyType": "HASH"}],
+                            "Projection": {"ProjectionType": "ALL"},
+                        }
+                    )
+                ],
+            },
+        },
+    )
+
+
+def test_new_json_files_under_raw_start_the_parser(template):
+    [notifications] = template.find_resources("Custom::S3BucketNotifications").values()
+    [config] = notifications["Properties"]["NotificationConfiguration"][
+        "LambdaFunctionConfigurations"
+    ]
+    assert config["Events"] == ["s3:ObjectCreated:*"]
+    rules = {r["Name"]: r["Value"] for r in config["Filter"]["Key"]["FilterRules"]}
+    assert rules == {"prefix": "raw/", "suffix": ".json"}
+    assert config["LambdaFunctionArn"]["Fn::GetAtt"][0].startswith("Parser")
 
 
 def test_only_post_interactions_is_routed(template):
@@ -49,10 +133,15 @@ def test_requests_are_throttled(template):
     )
 
 
-def test_logs_are_kept_two_weeks(template):
-    template.has_resource_properties("AWS::Logs::LogGroup", {"RetentionInDays": 14})
+def test_every_log_group_is_kept_two_weeks(template):
+    groups = template.find_resources("AWS::Logs::LogGroup")
+    assert len(groups) == 2
+    assert all(g["Properties"]["RetentionInDays"] == 14 for g in groups.values())
 
 
-def test_the_endpoint_url_and_log_group_are_printed_after_deploy(template):
-    template.has_output("InteractionsEndpointUrl", {"Value": Match.any_value()})
-    template.has_output("LogGroupName", {"Value": Match.any_value()})
+@pytest.mark.parametrize(
+    "name",
+    ["InteractionsEndpointUrl", "LogGroupName", "BucketName", "TableName", "ParserLogGroupName"],
+)
+def test_names_needed_later_are_printed_after_deploy(template, name):
+    template.has_output(name, {"Value": Match.any_value()})

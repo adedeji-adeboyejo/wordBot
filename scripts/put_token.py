@@ -6,7 +6,7 @@ The collector and the worker Lambdas read it from there, so the token never appe
 code, Git, the CloudFormation template or your shell history. Run this again whenever
 you reset the token in the Discord Developer Portal.
 
-Needs AWS credentials: run `aws sso login --profile wordbot` and set AWS_PROFILE=wordbot
+Needs AWS credentials: run `aws sso login --profile wordBot` and set AWS_PROFILE=wordBot
 in this terminal first.
 """
 
@@ -38,7 +38,7 @@ def main() -> None:
     except (BotoCoreError, ClientError) as error:
         sys.exit(
             f"Couldn't save the token: {error}\n"
-            "Check you're signed in (aws sso login --profile wordbot) and that AWS_PROFILE "
+            "Check you're signed in (aws sso login --profile wordBot) and that AWS_PROFILE "
             "is set in this terminal."
         )
     print(f"Saved the bot token as {name} (SecureString, version {reply['Version']}).")

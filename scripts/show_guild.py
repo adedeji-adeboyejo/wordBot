@@ -7,7 +7,7 @@ It reads through load_summaries(), the same way the Phase 4 commands will, so if
 shows the right days, the commands will see them too. The item counts let you check
 that running the collector or parser again added nothing.
 
-Needs AWS credentials: run `aws sso login --profile wordbot` and set AWS_PROFILE=wordbot
+Needs AWS credentials: run `aws sso login --profile wordBot` and set AWS_PROFILE=wordBot
 in this terminal first.
 """
 
@@ -38,7 +38,7 @@ def main() -> None:
     except (BotoCoreError, ClientError) as error:
         sys.exit(
             f"Couldn't read the table: {error}\n"
-            "Check you're signed in (aws sso login --profile wordbot) and that AWS_PROFILE "
+            "Check you're signed in (aws sso login --profile wordBot) and that AWS_PROFILE "
             "is set in this terminal."
         )
 

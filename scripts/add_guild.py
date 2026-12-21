@@ -7,7 +7,7 @@ It writes the server's config row with last_message_id set to a message ID from 
 ago, so the collector's next run archives the last N days of Wordle messages. Server and
 channel default to DISCORD_GUILD_ID and WORDLE_CHANNEL_ID in .env.
 
-Needs AWS credentials: run `aws sso login --profile wordbot` and set AWS_PROFILE=wordbot
+Needs AWS credentials: run `aws sso login --profile wordBot` and set AWS_PROFILE=wordBot
 in this terminal first.
 """
 
@@ -46,7 +46,7 @@ def main() -> None:
     except (BotoCoreError, ClientError) as error:
         sys.exit(
             f"Couldn't write the config row: {error}\n"
-            "Check you're signed in (aws sso login --profile wordbot) and that AWS_PROFILE "
+            "Check you're signed in (aws sso login --profile wordBot) and that AWS_PROFILE "
             "is set in this terminal."
         )
     print(

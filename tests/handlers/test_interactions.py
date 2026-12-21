@@ -6,6 +6,7 @@ import json
 import pytest
 from nacl.signing import SigningKey
 
+from wordbot.commands import setup
 from wordbot.handlers.interactions import handler
 
 KEY = SigningKey.generate()
@@ -88,3 +89,33 @@ def test_an_interaction_type_we_dont_handle_gets_400():
 def test_a_missing_public_key_is_a_server_error_not_a_crash(monkeypatch):
     monkeypatch.delenv("DISCORD_PUBLIC_KEY")
     assert call(event({"type": 1}))[0] == 500
+
+
+def test_wordbot_setup_starts_the_worker_and_replies_at_once(monkeypatch):
+    started = []
+    monkeypatch.setattr(setup, "start_worker", started.append)
+    interaction = {
+        "id": PING_ID,
+        "type": 2,
+        "application_id": "1211781489931452447",
+        "token": "interaction-token",
+        "guild_id": "123456789012345678",
+        "member": {"permissions": "32"},
+        "data": {
+            "name": "wordbot",
+            "type": 1,
+            "options": [
+                {
+                    "name": "setup",
+                    "type": 1,
+                    "options": [{"name": "channel", "type": 7, "value": "223456789012345678"}],
+                }
+            ],
+        },
+    }
+    status, body = call(event(interaction))
+
+    assert status == 200
+    assert body["data"]["content"].startswith("Importing <#223456789012345678> history")
+    assert body["data"]["flags"] == 64  # private
+    assert [s["channel_id"] for s in started] == ["223456789012345678"]

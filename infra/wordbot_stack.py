@@ -7,7 +7,8 @@
 
 Every Lambda logs to its own CloudWatch log group, kept 14 days. The bot token lives in
 SSM Parameter Store (scripts/put_token.py puts it there), never in this template.
-Phase 3c adds setup and the backfill.
+
+    /wordbot setup --> Lambda (interactions) --starts--> Lambda (worker) --> S3 archive
 """
 
 from __future__ import annotations
@@ -193,6 +194,27 @@ class WordbotStack(cdk.Stack):
             targets=[targets.LambdaFunction(collector, retry_attempts=0)],
         )
 
+        # --- Worker (Phase 3c): /wordbot setup imports a channel's whole history ---
+        worker, worker_logs = self.python_function(
+            "Worker",
+            description="Imports a server's Wordle history when /wordbot setup runs",
+            handler="wordbot.handlers.worker.handler",
+            timeout=cdk.Duration.minutes(10),
+            environment={
+                "TABLE_NAME": table.table_name,
+                "BUCKET_NAME": archive.bucket_name,
+                "WORDLE_APP_ID": wordle_app_id,
+                "TOKEN_PARAMETER": TOKEN_PARAMETER,
+            },
+            retry_attempts=0,  # running setup again is the retry
+        )
+        token.grant_read(worker)
+        archive.grant_put(worker, "raw/*")
+        table.grant_read_write_data(worker)
+        # The interactions Lambda may start the worker, and gains nothing else
+        worker.grant_invoke(interactions)
+        interactions.add_environment("WORKER_FUNCTION_NAME", worker.function_name)
+
         # --- Printed after every deploy ---
         outputs = {
             "InteractionsEndpointUrl": (
@@ -201,7 +223,7 @@ class WordbotStack(cdk.Stack):
             ),
             "LogGroupName": (
                 interactions_logs.log_group_name,
-                "aws logs tail <this> --since 10m --profile wordbot",
+                "aws logs tail <this> --since 10m --profile wordBot",
             ),
             "BucketName": (archive.bucket_name, "The S3 archive of raw Wordle messages"),
             "TableName": (table.table_name, "The DynamoDB table"),
@@ -211,6 +233,7 @@ class WordbotStack(cdk.Stack):
                 "aws lambda invoke --function-name <this> out.json",
             ),
             "CollectorLogGroupName": (collector_logs.log_group_name, "The collector's logs"),
+            "WorkerLogGroupName": (worker_logs.log_group_name, "The backfill worker's logs"),
         }
         for name, (value, description) in outputs.items():
             cdk.CfnOutput(self, name, value=value, description=description)

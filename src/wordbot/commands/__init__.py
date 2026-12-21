@@ -8,17 +8,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from wordbot.commands import ping
+from wordbot.commands import ping, setup
 
 CHANNEL_MESSAGE_WITH_SOURCE = 4  # response type: reply to the command with a message
 EPHEMERAL = 1 << 6  # message flag: only the person who used the command sees it
 
 SUBCOMMANDS = {
     "ping": ping.run,
+    "setup": setup.run,
 }
 
 # Private replies for now; public or private per command is a Phase 4 decision
-PRIVATE = {"ping"}
+PRIVATE = {"ping", "setup"}
 
 
 def message(content: str, ephemeral: bool = False) -> dict:

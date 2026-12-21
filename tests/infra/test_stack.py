@@ -31,11 +31,12 @@ def wordbot_functions(template) -> dict[str, dict]:
     return {p["Handler"]: p for p in props if p.get("Handler", "").startswith("wordbot.")}
 
 
-def test_our_lambdas_are_interactions_parser_and_collector(template):
+def test_our_lambdas_are_interactions_parser_collector_and_worker(template):
     assert set(wordbot_functions(template)) == {
         "wordbot.handlers.interactions.handler",
         "wordbot.handlers.parser_fn.handler",
         "wordbot.handlers.collector.handler",
+        "wordbot.handlers.worker.handler",
     }
 
 
@@ -137,7 +138,7 @@ def test_requests_are_throttled(template):
 
 def test_every_log_group_is_kept_two_weeks(template):
     groups = template.find_resources("AWS::Logs::LogGroup")
-    assert len(groups) == 3
+    assert len(groups) == 4
     assert all(g["Properties"]["RetentionInDays"] == 14 for g in groups.values())
 
 
@@ -151,18 +152,23 @@ def test_every_log_group_is_kept_two_weeks(template):
         "ParserLogGroupName",
         "CollectorFunctionName",
         "CollectorLogGroupName",
+        "WorkerLogGroupName",
     ],
 )
 def test_names_needed_later_are_printed_after_deploy(template, name):
     template.has_output(name, {"Value": Match.any_value()})
 
 
-def collector_logical_id(template) -> str:
+def logical_id_of(template, handler: str) -> str:
     functions = template.find_resources(
-        "AWS::Lambda::Function", {"Properties": {"Handler": "wordbot.handlers.collector.handler"}}
+        "AWS::Lambda::Function", {"Properties": {"Handler": f"wordbot.handlers.{handler}.handler"}}
     )
     [logical_id] = functions
     return logical_id
+
+
+def collector_logical_id(template) -> str:
+    return logical_id_of(template, "collector")
 
 
 def test_collector_lambda_knows_where_things_are(template):
@@ -219,3 +225,56 @@ def test_collector_can_read_the_token_parameter(template):
     reads = [s for s in statements if "ssm:GetParameter" in s["Action"]]
     assert reads
     assert "parameter/wordbot/discord-bot-token" in json.dumps(reads)
+
+
+def statements_for(template, handler: str) -> list[dict]:
+    """The IAM policy statements attached to one Lambda's role."""
+    role = template.find_resources("AWS::Lambda::Function")[logical_id_of(template, handler)][
+        "Properties"
+    ]["Role"]["Fn::GetAtt"][0]
+    policies = template.find_resources("AWS::IAM::Policy").values()
+    return [
+        statement
+        for policy in policies
+        if {"Ref": role} in policy["Properties"]["Roles"]
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+
+
+def test_worker_lambda_has_ten_minutes_and_no_retries(template):
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Handler": "wordbot.handlers.worker.handler",
+            "Timeout": 600,
+            "Environment": {
+                "Variables": {
+                    "WORDLE_APP_ID": "1211781489931452447",
+                    "TOKEN_PARAMETER": "/wordbot/discord-bot-token",
+                    "TABLE_NAME": Match.any_value(),
+                    "BUCKET_NAME": Match.any_value(),
+                }
+            },
+        },
+    )
+    template.has_resource_properties(
+        "AWS::Lambda::EventInvokeConfig",
+        {"FunctionName": {"Ref": logical_id_of(template, "worker")}, "MaximumRetryAttempts": 0},
+    )
+
+
+def test_interactions_lambda_knows_the_worker(template):
+    variables = wordbot_functions(template)["wordbot.handlers.interactions.handler"]["Environment"][
+        "Variables"
+    ]
+    assert variables["WORKER_FUNCTION_NAME"] == {"Ref": logical_id_of(template, "worker")}
+
+
+def test_interactions_lambda_may_start_the_worker_and_nothing_more(template):
+    statements = statements_for(template, "interactions")
+    actions = []
+    for statement in statements:
+        action = statement["Action"]
+        actions.extend([action] if isinstance(action, str) else action)
+    assert actions == ["lambda:InvokeFunction"]
+    assert logical_id_of(template, "worker") in json.dumps(statements)

@@ -1,6 +1,7 @@
 """Tell Discord which slash commands wordbot has (from wordbot.commands.definitions).
 
     python scripts/register_commands.py            # your test server only: updates instantly
+    python scripts/register_commands.py --guild ID # another server, such as BSCS: instantly
     python scripts/register_commands.py --global   # every server the bot is in: up to 1 hour
 
 Run it again whenever the command definitions change. It replaces the whole command
@@ -19,7 +20,7 @@ import sys
 import requests
 
 from wordbot.commands.definitions import COMMANDS
-from wordbot.envcheck import load_dotenv, require
+from wordbot.envcheck import SNOWFLAKE, load_dotenv, require
 
 API = "https://discord.com/api/v10"
 
@@ -30,13 +31,21 @@ def main() -> None:
     parser.add_argument(
         "--global", dest="everywhere", action="store_true", help="register for every server"
     )
+    parser.add_argument("--guild", help="register on this server instead of DISCORD_GUILD_ID")
     args = parser.parse_args()
 
     token = require("DISCORD_BOT_TOKEN")
     app_id = require("DISCORD_APPLICATION_ID")
+    if args.guild and not SNOWFLAKE.fullmatch(args.guild.strip()):
+        sys.exit(
+            "--guild should be a server ID: 17 to 20 digits (right-click it > Copy Server ID)."
+        )
     if args.everywhere:
         url = f"{API}/applications/{app_id}/commands"
         scope = "every server (can take up to an hour to appear)"
+    elif args.guild:
+        url = f"{API}/applications/{app_id}/guilds/{args.guild.strip()}/commands"
+        scope = f"server {args.guild.strip()}"
     else:
         url = f"{API}/applications/{app_id}/guilds/{require('DISCORD_GUILD_ID')}/commands"
         scope = "your test server"

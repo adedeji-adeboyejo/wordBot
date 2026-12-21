@@ -1,8 +1,8 @@
 """CDK app entry point. Run CDK commands from this folder:
 
     cd infra
-    cdk synth --profile wordbot     # build the CloudFormation template, deploy nothing
-    cdk deploy --profile wordbot    # create or update the stack in AWS
+    cdk synth --profile wordBot     # build the CloudFormation template, deploy nothing
+    cdk deploy --profile wordBot    # create or update the stack in AWS
 
 Settings come from the repo's .env (see .env.example). envcheck stops with a clear message
 if DISCORD_PUBLIC_KEY or WORDLE_APP_ID is missing or doesn't look right.

@@ -264,3 +264,20 @@ def advance_last_message_id(table, guild_id: str, message_id: int) -> bool:
             return False
         raise
     return True
+
+
+def set_backfill_cursor(table, guild_id: str, message_id: int) -> None:
+    """Record how far back the backfill has read (the oldest message ID so far)."""
+    table.update_item(
+        Key={"PK": guild_pk(guild_id), "SK": "CONFIG"},
+        UpdateExpression="SET backfill_cursor = :id",
+        ExpressionAttributeValues={":id": int(message_id)},
+    )
+
+
+def mark_backfill_done(table, guild_id: str) -> None:
+    table.update_item(
+        Key={"PK": guild_pk(guild_id), "SK": "CONFIG"},
+        UpdateExpression="SET backfill_done = :done",
+        ExpressionAttributeValues={":done": True},
+    )

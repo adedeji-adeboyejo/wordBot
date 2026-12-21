@@ -33,11 +33,20 @@ def test_every_command_and_option_follows_discords_naming_rules():
         check(command)
 
 
-def test_wordbot_is_one_command_with_ping_as_a_subcommand():
+def test_wordbot_is_one_command_with_ping_and_setup_as_subcommands():
     assert [c["name"] for c in COMMANDS] == ["wordbot"]
     subcommands = COMMANDS[0]["options"]
-    assert [option["name"] for option in subcommands] == ["ping"]
+    assert [option["name"] for option in subcommands] == ["ping", "setup"]
     assert all(option["type"] == 1 for option in subcommands)  # 1 = SUB_COMMAND
+
+
+def test_setup_asks_for_a_text_channel():
+    setup = next(o for o in COMMANDS[0]["options"] if o["name"] == "setup")
+    [channel] = setup["options"]
+    assert channel["name"] == "channel"
+    assert channel["type"] == 7  # CHANNEL
+    assert channel["required"] is True
+    assert channel["channel_types"] == [0]  # ordinary text channels
 
 
 def test_the_interaction_id_tells_us_when_discord_created_it():

@@ -21,13 +21,14 @@ REGION = "ca-central-1"
 
 load_dotenv(REPO / ".env")
 public_key = require("DISCORD_PUBLIC_KEY")
-require("WORDLE_APP_ID")  # checked now; the collector (Phase 3b) is the first to use it
+wordle_app_id = require("WORDLE_APP_ID")  # the collector archives only its messages
 
 app = cdk.App()
 WordbotStack(
     app,
     "Wordbot",
     public_key=public_key,
+    wordle_app_id=wordle_app_id,
     env=cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION),
     description="wordbot: Wordle stats for Discord servers",
 )

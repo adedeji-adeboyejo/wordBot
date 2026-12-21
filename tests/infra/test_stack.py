@@ -4,6 +4,7 @@ Bundling (pip downloading the Lambda's packages) is switched off here, so these 
 check the template quickly and offline; `cdk synth` in infra/ does the real build.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from wordbot_stack import WordbotStack  # noqa: E402
 @pytest.fixture(scope="module")
 def template() -> Template:
     app = cdk.App(context={"aws:cdk:bundling-stacks": []})  # skip bundling in tests
-    stack = WordbotStack(app, "Test", public_key="ab" * 32)
+    stack = WordbotStack(app, "Test", public_key="ab" * 32, wordle_app_id="1211781489931452447")
     return Template.from_stack(stack)
 
 
@@ -30,10 +31,11 @@ def wordbot_functions(template) -> dict[str, dict]:
     return {p["Handler"]: p for p in props if p.get("Handler", "").startswith("wordbot.")}
 
 
-def test_our_lambdas_are_the_interactions_and_parser_ones(template):
+def test_our_lambdas_are_interactions_parser_and_collector(template):
     assert set(wordbot_functions(template)) == {
         "wordbot.handlers.interactions.handler",
         "wordbot.handlers.parser_fn.handler",
+        "wordbot.handlers.collector.handler",
     }
 
 
@@ -135,13 +137,85 @@ def test_requests_are_throttled(template):
 
 def test_every_log_group_is_kept_two_weeks(template):
     groups = template.find_resources("AWS::Logs::LogGroup")
-    assert len(groups) == 2
+    assert len(groups) == 3
     assert all(g["Properties"]["RetentionInDays"] == 14 for g in groups.values())
 
 
 @pytest.mark.parametrize(
     "name",
-    ["InteractionsEndpointUrl", "LogGroupName", "BucketName", "TableName", "ParserLogGroupName"],
+    [
+        "InteractionsEndpointUrl",
+        "LogGroupName",
+        "BucketName",
+        "TableName",
+        "ParserLogGroupName",
+        "CollectorFunctionName",
+        "CollectorLogGroupName",
+    ],
 )
 def test_names_needed_later_are_printed_after_deploy(template, name):
     template.has_output(name, {"Value": Match.any_value()})
+
+
+def collector_logical_id(template) -> str:
+    functions = template.find_resources(
+        "AWS::Lambda::Function", {"Properties": {"Handler": "wordbot.handlers.collector.handler"}}
+    )
+    [logical_id] = functions
+    return logical_id
+
+
+def test_collector_lambda_knows_where_things_are(template):
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Handler": "wordbot.handlers.collector.handler",
+            "Timeout": 60,
+            "Environment": {
+                "Variables": {
+                    "TABLE_NAME": Match.any_value(),
+                    "BUCKET_NAME": Match.any_value(),
+                    "WORDLE_APP_ID": "1211781489931452447",
+                    "TOKEN_PARAMETER": "/wordbot/discord-bot-token",
+                }
+            },
+        },
+    )
+
+
+def test_no_lambda_holds_the_bot_token(template):
+    for props in wordbot_functions(template).values():
+        variables = props.get("Environment", {}).get("Variables", {})
+        assert "DISCORD_BOT_TOKEN" not in variables
+
+
+def test_collector_runs_every_hour(template):
+    template.has_resource_properties(
+        "AWS::Events::Rule",
+        {
+            "ScheduleExpression": "rate(1 hour)",
+            "State": "ENABLED",
+            "Targets": [
+                Match.object_like({"Arn": {"Fn::GetAtt": [collector_logical_id(template), "Arn"]}})
+            ],
+        },
+    )
+
+
+def test_a_failed_collector_run_is_not_retried(template):
+    template.has_resource_properties(
+        "AWS::Lambda::EventInvokeConfig",
+        {"FunctionName": {"Ref": collector_logical_id(template)}, "MaximumRetryAttempts": 0},
+    )
+
+
+def test_collector_can_read_the_token_parameter(template):
+    policies = template.find_resources("AWS::IAM::Policy")
+    statements = [
+        statement
+        for policy in policies.values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    reads = [s for s in statements if "ssm:GetParameter" in s["Action"]]
+    assert reads
+    assert "parameter/wordbot/discord-bot-token" in json.dumps(reads)

@@ -18,6 +18,9 @@ __pycache__/
 # AWS CDK (Phase 2)
 cdk.out/
 
+# The reply file `aws lambda invoke` writes
+out.json
+
 # Editors and OS
 .vscode/
 .idea/

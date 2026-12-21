@@ -8,11 +8,14 @@ from pathlib import Path
 import pytest
 
 from wordbot.adapters.store_dynamo import (
+    advance_last_message_id,
     get_config,
     guild_pk,
     items_to_summaries,
     load_summaries,
+    put_config,
     query_items,
+    registered_guilds,
     save_summary,
     summary_to_items,
 )
@@ -142,3 +145,37 @@ def test_config_is_none_until_set_up(table):
     assert get_config(table, GUILD) is None
     table.put_item(Item={"PK": guild_pk(GUILD), "SK": "CONFIG", "timezone": "UTC"})
     assert get_config(table, GUILD)["timezone"] == "UTC"
+
+
+# --- Server config ---
+
+
+def test_put_config_writes_the_whole_row(table):
+    put_config(table, GUILD, "223456789012345678", last_message_id=1577213517625561099)
+    config = get_config(table, GUILD)
+    assert config["channel_id"] == "223456789012345678"
+    assert config["last_message_id"] == 1577213517625561099
+    assert config["timezone"] == "America/Toronto"
+    assert config["backfill_done"] is False
+    assert config["registered"] == "guild"
+
+
+def test_registered_guilds_lists_only_config_rows(table):
+    put_config(table, GUILD, "1", last_message_id=10)
+    put_config(table, "999999999999999999", "2", last_message_id=20)
+    save_summary(table, GUILD, biggest())  # day and result rows aren't in the index
+    configs = registered_guilds(table)
+    assert sorted(c["PK"] for c in configs) == [f"GUILD#{GUILD}", "GUILD#999999999999999999"]
+
+
+def test_last_message_id_only_moves_forward(table):
+    put_config(table, GUILD, "1", last_message_id=100)
+    assert advance_last_message_id(table, GUILD, 200)
+    assert advance_last_message_id(table, GUILD, 150) is False
+    assert advance_last_message_id(table, GUILD, 200) is False
+    assert get_config(table, GUILD)["last_message_id"] == 200
+
+
+def test_advancing_a_server_that_was_never_set_up_does_nothing(table):
+    assert advance_last_message_id(table, GUILD, 200) is False
+    assert get_config(table, GUILD) is None

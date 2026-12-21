@@ -198,3 +198,69 @@ def load_summaries(table, guild_id: str) -> list[DailySummary]:
 def get_config(table, guild_id: str) -> dict | None:
     """The server's config row, or None if it hasn't been set up."""
     return table.get_item(Key={"PK": guild_pk(guild_id), "SK": "CONFIG"}).get("Item")
+
+
+# --- Server config ----------------------------------------------------------------
+
+
+def put_config(
+    table,
+    guild_id: str,
+    channel_id: str,
+    *,
+    last_message_id: int,
+    timezone: str = DEFAULT_TIMEZONE,
+    backfill_done: bool = False,
+    now: datetime | None = None,
+) -> dict:
+    """Register a server: write (or replace) its config row. Returns the row."""
+    item = {
+        "PK": guild_pk(guild_id),
+        "SK": "CONFIG",
+        "channel_id": channel_id,
+        "last_message_id": int(last_message_id),
+        "timezone": timezone,
+        "backfill_done": backfill_done,
+        "registered": "guild",  # puts the row in the Registered index
+        "set_up_at": stored_time(now or datetime.now(UTC)),
+    }
+    table.put_item(Item=item)
+    return item
+
+
+def guild_id_of(config: dict) -> str:
+    return config["PK"].removeprefix("GUILD#")
+
+
+def registered_guilds(table) -> list[dict]:
+    """Every server's config row, from the sparse Registered index."""
+    configs: list[dict] = []
+    kwargs = {
+        "IndexName": REGISTERED_INDEX,
+        "KeyConditionExpression": Key("registered").eq("guild"),
+    }
+    while True:
+        page = table.query(**kwargs)
+        configs.extend(page["Items"])
+        if "LastEvaluatedKey" not in page:
+            return configs
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def advance_last_message_id(table, guild_id: str, message_id: int) -> bool:
+    """Move a server's last_message_id forward. Never moves it back; False if it didn't move."""
+    try:
+        table.update_item(
+            Key={"PK": guild_pk(guild_id), "SK": "CONFIG"},
+            UpdateExpression="SET last_message_id = :id",
+            ConditionExpression=(
+                "attribute_exists(PK) AND "
+                "(attribute_not_exists(last_message_id) OR last_message_id < :id)"
+            ),
+            ExpressionAttributeValues={":id": int(message_id)},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True

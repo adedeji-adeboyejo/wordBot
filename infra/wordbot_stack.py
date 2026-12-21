@@ -2,10 +2,12 @@
 
     Discord --POST /interactions--> API Gateway (HTTP API) --> Lambda (interactions)
 
+    EventBridge (every hour) --> Lambda (collector) --Discord REST--> S3 archive
     S3 archive (raw/...json) --new file--> Lambda (parser) --> DynamoDB table "wordbot"
 
-Every Lambda logs to its own CloudWatch log group, kept 14 days. Phase 3b adds the
-collector, which fills the archive every hour; Phase 3c adds setup and the backfill.
+Every Lambda logs to its own CloudWatch log group, kept 14 days. The bot token lives in
+SSM Parameter Store (scripts/put_token.py puts it there), never in this template.
+Phase 3c adds setup and the backfill.
 """
 
 from __future__ import annotations
@@ -21,15 +23,19 @@ import jsii
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as integrations
 from aws_cdk import aws_dynamodb as dynamodb
+from aws_cdk import aws_events as events
+from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_notifications as s3n
+from aws_cdk import aws_ssm as ssm
 from constructs import Construct
 
 REPO = Path(__file__).resolve().parent.parent
 TABLE_NAME = "wordbot"
 REGISTERED_INDEX = "Registered"  # must match wordbot.adapters.store_dynamo
+TOKEN_PARAMETER = "/wordbot/discord-bot-token"  # must match scripts/put_token.py
 RUNTIME = lambda_.Runtime.PYTHON_3_14
 ARCHITECTURE = lambda_.Architecture.ARM_64  # Graviton: cheaper per millisecond than x86
 WHEEL_PLATFORM = "manylinux2014_aarch64"  # pip's name for Linux on ARM, to match
@@ -81,7 +87,15 @@ def lambda_code() -> lambda_.Code:
 
 
 class WordbotStack(cdk.Stack):
-    def __init__(self, scope: Construct, construct_id: str, *, public_key: str, **kwargs) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        construct_id: str,
+        *,
+        public_key: str,
+        wordle_app_id: str,
+        **kwargs,
+    ) -> None:
         super().__init__(scope, construct_id, **kwargs)
         self.code = lambda_code()  # built once, shared by every function
 
@@ -151,6 +165,34 @@ class WordbotStack(cdk.Stack):
             s3.NotificationKeyFilter(prefix="raw/", suffix=".json"),
         )
 
+        # --- Collector (Phase 3b): every hour, new Wordle messages go to the archive ---
+        token = ssm.StringParameter.from_secure_string_parameter_attributes(
+            self, "BotToken", parameter_name=TOKEN_PARAMETER
+        )
+        collector, collector_logs = self.python_function(
+            "Collector",
+            description="Archives new Wordle messages from every registered server",
+            handler="wordbot.handlers.collector.handler",
+            timeout=cdk.Duration.seconds(60),
+            environment={
+                "TABLE_NAME": table.table_name,
+                "BUCKET_NAME": archive.bucket_name,
+                "WORDLE_APP_ID": wordle_app_id,
+                "TOKEN_PARAMETER": TOKEN_PARAMETER,  # the parameter's name, not the token
+            },
+            retry_attempts=0,  # a failed run is simply retried by the next hour's
+        )
+        token.grant_read(collector)
+        archive.grant_put(collector, "raw/*")
+        table.grant_read_write_data(collector)
+        events.Rule(
+            self,
+            "CollectorSchedule",
+            description="Runs wordbot's collector every hour",
+            schedule=events.Schedule.rate(cdk.Duration.hours(1)),
+            targets=[targets.LambdaFunction(collector, retry_attempts=0)],
+        )
+
         # --- Printed after every deploy ---
         outputs = {
             "InteractionsEndpointUrl": (
@@ -164,6 +206,11 @@ class WordbotStack(cdk.Stack):
             "BucketName": (archive.bucket_name, "The S3 archive of raw Wordle messages"),
             "TableName": (table.table_name, "The DynamoDB table"),
             "ParserLogGroupName": (parser_logs.log_group_name, "The parser's logs"),
+            "CollectorFunctionName": (
+                collector.function_name,
+                "aws lambda invoke --function-name <this> out.json",
+            ),
+            "CollectorLogGroupName": (collector_logs.log_group_name, "The collector's logs"),
         }
         for name, (value, description) in outputs.items():
             cdk.CfnOutput(self, name, value=value, description=description)
@@ -176,6 +223,7 @@ class WordbotStack(cdk.Stack):
         handler: str,
         timeout: cdk.Duration,
         environment: dict[str, str],
+        retry_attempts: int = 2,
     ) -> tuple[lambda_.Function, logs.LogGroup]:
         """A Lambda running wordbot's code, with its own log group kept 14 days."""
         log_group = logs.LogGroup(
@@ -196,5 +244,6 @@ class WordbotStack(cdk.Stack):
             timeout=timeout,
             environment=environment,
             log_group=log_group,
+            retry_attempts=retry_attempts,  # retries after a failed asynchronous run
         )
         return function, log_group

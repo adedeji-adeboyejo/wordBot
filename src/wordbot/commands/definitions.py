@@ -69,6 +69,20 @@ COMMANDS = [
                     }
                 ],
             },
+            {
+                "type": SUB_COMMAND,
+                "name": "group",
+                "description": "The group's streak, crowns, and who plays",
+                "options": [
+                    {
+                        "type": STRING,
+                        "name": "period",
+                        "description": "The days to count (leave out for this month)",
+                        "required": False,
+                        "choices": PERIOD_CHOICES,
+                    }
+                ],
+            },
         ],
     },
 ]

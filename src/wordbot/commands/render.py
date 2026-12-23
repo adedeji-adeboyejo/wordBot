@@ -10,11 +10,14 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from wordbot.core.analytics.group import AverageLeaderboard
 from wordbot.core.analytics.players import PlayerStats
 
 GREEN = 0x6AAA64  # the stripe down the embed's left side
 BAR_WIDTH = 19  # longest bar, in characters; keeps the graph on one line on a phone
 FAIL_NOTE = "a fail counts as 7"
+MAX_ROWS = 15  # players listed on a leaderboard before "and N more"
+PERIOD_NAMES = {"week": "this week", "month": "this month", "all": "all time"}
 
 MARKDOWN = re.compile(r"([\\*_~`|<>\[\]#])")
 
@@ -85,4 +88,42 @@ def player_embed(stats: PlayerStats, start: date, end: date) -> dict:
             ),
         ],
         "footer": {"text": f"All time · {date_range(start, end)} · {FAIL_NOTE}"},
+    }
+
+
+def count_games(n: int) -> str:
+    return f"{n} game" if n == 1 else f"{n} games"
+
+
+def leaderboard_embed(board: AverageLeaderboard) -> dict:
+    """Players ranked by average guesses, then who hasn't played enough to be ranked.
+
+    The ranks are bold because Discord turns lines starting "1." into a list of its own
+    and renumbers it, which would undo shared places (1, 2, 2, 4).
+    """
+    lines = [
+        f"**{row.rank}.** {plain(row.name)} · **{row.average_guesses:.2f}** "
+        f"over {count_games(row.played)} · {row.solve_rate:.0%} solved"
+        for row in board.rows[:MAX_ROWS]
+    ]
+    if len(board.rows) > MAX_ROWS:
+        lines.append(f"and {len(board.rows) - MAX_ROWS} more")
+    if not lines:
+        when = "" if board.period == "all" else f" {PERIOD_NAMES[board.period]}"
+        lines.append(f"Nobody has enough games yet{when}.")
+
+    if board.not_ranked:
+        waiting = [f"{plain(name)} ({count_games(n)})" for name, n in board.not_ranked[:MAX_ROWS]]
+        if len(board.not_ranked) > MAX_ROWS:
+            waiting.append(f"and {len(board.not_ranked) - MAX_ROWS} more")
+        lines += ["", f"Not ranked yet: {', '.join(waiting)}"]
+
+    footer = [f"{count_games(board.min_games)} to rank", FAIL_NOTE]
+    if board.start and board.end:  # None when the server has no summaries at all
+        footer.insert(0, date_range(board.start, board.end))
+    return {
+        "title": f"Average leaderboard · {PERIOD_NAMES[board.period]}",
+        "color": GREEN,
+        "description": "\n".join(lines),
+        "footer": {"text": " · ".join(footer)},
     }

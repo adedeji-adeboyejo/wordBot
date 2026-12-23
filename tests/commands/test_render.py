@@ -5,7 +5,14 @@ from datetime import date
 
 import pytest
 
-from wordbot.commands.render import date_range, distribution_bars, plain, player_embed
+from wordbot.commands.render import (
+    date_range,
+    distribution_bars,
+    leaderboard_embed,
+    plain,
+    player_embed,
+)
+from wordbot.core.analytics.group import AverageLeaderboard, AverageRow
 from wordbot.core.analytics.players import PlayerStats
 
 START, END = date(2026, 8, 17), date(2026, 12, 19)
@@ -99,3 +106,67 @@ def test_a_player_who_never_solved_one_has_no_win_average():
 )
 def test_names_show_as_typed(name, shown):
     assert plain(name) == shown
+
+
+def board(rows=(), not_ranked=(), period="week", min_games=3) -> AverageLeaderboard:
+    start, end = date(2026, 12, 14), date(2026, 12, 19)
+    return AverageLeaderboard(period, start, end, min_games, tuple(rows), tuple(not_ranked))
+
+
+def row(rank: int, name: str, played: int, average: float, solve_rate: float = 1.0) -> AverageRow:
+    return AverageRow(rank, f"name:{name}", name, played, average, solve_rate)
+
+
+def test_the_leaderboard_matches_the_design_doc():
+    embed = leaderboard_embed(
+        board(
+            rows=[
+                row(1, "Ada", 5, 3.4),
+                row(2, "Tobi", 4, 3.75),
+                row(2, "Kemi", 4, 3.75, 0.75),
+                row(4, "Sam", 3, 13 / 3),
+            ],
+            not_ranked=[("Cy", 2), ("Bo", 1)],
+        )
+    )
+    assert embed["title"] == "Average leaderboard · this week"
+    assert embed["description"].splitlines() == [
+        "**1.** Ada · **3.40** over 5 games · 100% solved",
+        "**2.** Tobi · **3.75** over 4 games · 100% solved",
+        "**2.** Kemi · **3.75** over 4 games · 75% solved",
+        "**4.** Sam · **4.33** over 3 games · 100% solved",
+        "",
+        "Not ranked yet: Cy (2 games), Bo (1 game)",
+    ]
+    assert embed["footer"]["text"] == (
+        "Mon 14 Dec to Sat 19 Dec 2026 · 3 games to rank · a fail counts as 7"
+    )
+
+
+@pytest.mark.parametrize(("players", "last"), [(15, "**15.**"), (16, "and 1 more")])
+def test_a_long_board_stops_at_15(players, last):
+    rows = [row(i, f"p{i}", 5, 3 + i / 100) for i in range(1, players + 1)]
+    lines = leaderboard_embed(board(rows))["description"].splitlines()
+    assert lines[14].startswith("**15.** p15")
+    assert lines[-1].startswith(last)
+
+
+def test_the_longest_possible_board_fits_in_an_embed():
+    name = "_" * 32  # Discord's longest display name, and every character needs escaping
+    rows = [row(i, name, 1000, 3.5) for i in range(1, 60)]
+    embed = leaderboard_embed(board(rows, not_ranked=[(name, 1000)] * 60))
+    assert len(embed["description"]) <= 4096  # Discord's limit for a description
+    assert embed["description"].count("and ") == 2
+
+
+@pytest.mark.parametrize(
+    ("period", "expected"),
+    [
+        ("week", "Nobody has enough games yet this week."),
+        ("month", "Nobody has enough games yet this month."),
+        ("all", "Nobody has enough games yet."),
+    ],
+)
+def test_an_empty_board_says_so(period, expected):
+    embed = leaderboard_embed(board(not_ranked=[("Cy", 2)], period=period))
+    assert embed["description"].splitlines() == [expected, "", "Not ranked yet: Cy (2 games)"]

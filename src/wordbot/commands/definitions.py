@@ -5,10 +5,17 @@ a single name in every server. Run scripts/register_commands.py after changing t
 """
 
 SUB_COMMAND = 1  # Discord's option type for a subcommand
+STRING = 3  # option type: text, here picked from a list of choices
 USER = 6  # option type: pick a member of the server
 CHANNEL = 7  # option type: pick a channel
 GUILD_TEXT = 0  # channel type: an ordinary text channel
 CHAT_INPUT = 1  # a slash command typed in the message box
+
+PERIOD_CHOICES = [  # the values are the stats code's names for each period
+    {"name": "This week", "value": "week"},
+    {"name": "This month", "value": "month"},
+    {"name": "All time", "value": "all"},
+]
 
 COMMANDS = [
     {
@@ -45,6 +52,20 @@ COMMANDS = [
                         "name": "player",
                         "description": "Whose card to show (leave out for your own)",
                         "required": False,
+                    }
+                ],
+            },
+            {
+                "type": SUB_COMMAND,
+                "name": "leaderboard",
+                "description": "Players ranked by average guesses",
+                "options": [
+                    {
+                        "type": STRING,
+                        "name": "period",
+                        "description": "The days to count (leave out for this week)",
+                        "required": False,
+                        "choices": PERIOD_CHOICES,
                     }
                 ],
             },

@@ -1,11 +1,16 @@
 """The /wordbot command definition and how interactions are routed to subcommands."""
 
+import json
 import re
 from datetime import UTC, datetime
 
-from wordbot.commands import EPHEMERAL, dispatch
+import pytest
+
+from wordbot import commands
+from wordbot.commands import EPHEMERAL, SUBCOMMANDS, dispatch
 from wordbot.commands.definitions import COMMANDS
 from wordbot.commands.ping import created_at
+from wordbot.commands.render import Reply
 
 NAME = re.compile(r"^[-_a-z0-9]{1,32}$")  # Discord's rule for command and option names
 
@@ -33,10 +38,11 @@ def test_every_command_and_option_follows_discords_naming_rules():
         check(command)
 
 
-def test_wordbot_is_one_command_with_ping_and_setup_as_subcommands():
+def test_wordbot_is_one_command_with_a_subcommand_per_feature():
     assert [c["name"] for c in COMMANDS] == ["wordbot"]
     subcommands = COMMANDS[0]["options"]
-    assert [option["name"] for option in subcommands] == ["ping", "setup"]
+    assert [option["name"] for option in subcommands] == ["ping", "setup", "stats"]
+    assert {option["name"] for option in subcommands} == set(SUBCOMMANDS)
     assert all(option["type"] == 1 for option in subcommands)  # 1 = SUB_COMMAND
 
 
@@ -47,6 +53,14 @@ def test_setup_asks_for_a_text_channel():
     assert channel["type"] == 7  # CHANNEL
     assert channel["required"] is True
     assert channel["channel_types"] == [0]  # ordinary text channels
+
+
+def test_stats_takes_an_optional_player():
+    stats = next(o for o in COMMANDS[0]["options"] if o["name"] == "stats")
+    [player] = stats["options"]
+    assert player["name"] == "player"
+    assert player["type"] == 6  # USER
+    assert player["required"] is False
 
 
 def test_the_interaction_id_tells_us_when_discord_created_it():
@@ -63,7 +77,7 @@ def test_ping_replies_privately_with_how_long_it_took():
 
 
 def test_an_unknown_subcommand_gets_a_polite_private_reply():
-    response = dispatch(slash("stats"))
+    response = dispatch(slash("nonsense"))
     assert response["type"] == 4
     assert response["data"]["flags"] == EPHEMERAL
     assert "isn't ready yet" in response["data"]["content"]
@@ -72,3 +86,43 @@ def test_an_unknown_subcommand_gets_a_polite_private_reply():
 def test_an_unknown_top_level_command_is_handled_too():
     interaction = {"id": INTERACTION_ID, "type": 2, "data": {"name": "other", "type": 1}}
     assert dispatch(interaction)["data"]["flags"] == EPHEMERAL
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "@everyone",
+        Reply("@everyone"),
+        Reply(embed={"title": "@everyone"}),
+        Reply("x", private=True),
+    ],
+)
+def test_no_reply_can_ping_anyone(monkeypatch, reply):
+    monkeypatch.setitem(commands.SUBCOMMANDS, "stats", lambda interaction, now: reply)
+    assert dispatch(slash("stats"))["data"]["allowed_mentions"] == {"parse": []}
+
+
+def test_an_embed_reply_is_public_and_has_no_text(monkeypatch):
+    embed = {"title": "A card"}
+    monkeypatch.setitem(commands.SUBCOMMANDS, "stats", lambda interaction, now: Reply(embed=embed))
+    data = dispatch(slash("stats"))["data"]
+    assert data["embeds"] == [embed]
+    assert "flags" not in data
+    assert "content" not in data
+
+
+def test_an_error_is_logged_and_answered_privately(monkeypatch, capsys):
+    def broken(interaction, now):
+        raise KeyError("position")
+
+    monkeypatch.setitem(commands.SUBCOMMANDS, "stats", broken)
+    data = dispatch(slash("stats") | {"token": "interaction-token"})["data"]
+    assert data["content"] == "Something went wrong; it's been logged."
+    assert data["flags"] == EPHEMERAL
+
+    output = capsys.readouterr().out
+    line = json.loads(output)
+    assert line["level"] == "error"
+    assert line["command"] == "wordbot stats"
+    assert line["error"] == "KeyError"
+    assert "interaction-token" not in output

@@ -81,3 +81,25 @@ def fixture_message():
         return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
     return load
+
+
+@pytest.fixture
+def stored_guild(table, fixture_message, monkeypatch):
+    """The ID of a set-up server with every real summary stored through the Phase 3 code.
+
+    The stats commands read it through their own connection, as they do in Lambda.
+    """
+    from wordbot.adapters.store_dynamo import put_config, save_summary
+    from wordbot.commands import server
+    from wordbot.core.parser import parse_summary
+
+    guild_id = "123456789012345678"
+    monkeypatch.setenv("TABLE_NAME", table.name)
+    server.get_table.cache_clear()  # connect to this test's fake table
+    put_config(table, guild_id, "223456789012345678", last_message_id=1, backfill_done=True)
+    for path in FIXTURES.glob("*.json"):
+        summary = parse_summary(fixture_message(path.name))
+        if summary is not None:  # a "was playing" post isn't a summary
+            save_summary(table, guild_id, summary)
+    yield guild_id
+    server.get_table.cache_clear()

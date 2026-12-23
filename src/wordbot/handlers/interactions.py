@@ -3,7 +3,8 @@
 API Gateway (HTTP API, payload format 2.0) passes Discord's request in as `event`.
 The steps: check Discord's signature, answer a PING with a PONG, send a command to
 its subcommand, and return Discord's response as JSON. One JSON line per request
-goes to CloudWatch Logs, with no usernames or message text in it.
+goes to CloudWatch Logs, with no usernames or message text in it. A command's line has
+`ms`, how long this handler took, and `items`, how many table rows it read.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 
 from wordbot.adapters.discord_verify import verify_request
 from wordbot.commands import dispatch, subcommand_name
@@ -33,6 +35,7 @@ def log(**fields) -> None:
 
 
 def handler(event: dict, context) -> dict:
+    started = time.perf_counter()
     public_key = os.environ.get("DISCORD_PUBLIC_KEY")
     if not public_key:
         log(level="error", message="DISCORD_PUBLIC_KEY is not set")
@@ -55,13 +58,17 @@ def handler(event: dict, context) -> dict:
         log(level="info", interaction="ping")
         return respond(200, {"type": PONG})
     if kind == APPLICATION_COMMAND:
+        fields: dict = {}
+        response = respond(200, dispatch(interaction, log_fields=fields))
         log(
             level="info",
             interaction="command",
             command=f"wordbot {subcommand_name(interaction)}",
             guild_id=interaction.get("guild_id"),
+            ms=round((time.perf_counter() - started) * 1000),
+            **fields,
         )
-        return respond(200, dispatch(interaction))
+        return response
 
     log(level="warning", message="unhandled interaction type", type=kind)
     return respond(400, {"error": "unhandled interaction type"})

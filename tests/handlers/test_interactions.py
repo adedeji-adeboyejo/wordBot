@@ -2,11 +2,15 @@
 
 import base64
 import json
+import subprocess
+import sys
 
 import pytest
 from nacl.signing import SigningKey
 
+from wordbot import commands
 from wordbot.commands import setup
+from wordbot.commands.render import Reply
 from wordbot.handlers.interactions import handler
 
 KEY = SigningKey.generate()
@@ -119,3 +123,40 @@ def test_wordbot_setup_starts_the_worker_and_replies_at_once(monkeypatch):
     assert body["data"]["content"].startswith("Importing <#223456789012345678> history")
     assert body["data"]["flags"] == 64  # private
     assert [s["channel_id"] for s in started] == ["223456789012345678"]
+
+
+def stats_interaction() -> dict:
+    return {
+        "id": PING_ID,
+        "type": 2,
+        "guild_id": "999",
+        "member": {"user": {"id": "1"}, "permissions": "0"},
+        "data": {"name": "wordbot", "type": 1, "options": [{"name": "stats", "type": 1}]},
+    }
+
+
+def test_the_log_line_has_the_time_taken_and_rows_read(monkeypatch, capsys):
+    reply = Reply("a card", items=42)
+    monkeypatch.setitem(commands.SUBCOMMANDS, "stats", lambda interaction, now: reply)
+    assert call(event(stats_interaction()))[0] == 200
+
+    line = json.loads(capsys.readouterr().out)
+    assert line["command"] == "wordbot stats"
+    assert line["guild_id"] == "999"
+    assert line["items"] == 42
+    assert isinstance(line["ms"], int)
+
+
+def test_a_command_that_reads_nothing_logs_no_item_count(capsys):
+    interaction = stats_interaction()
+    interaction["data"]["options"][0]["name"] = "ping"
+    call(event(interaction))
+    line = json.loads(capsys.readouterr().out)
+    assert "ms" in line
+    assert "items" not in line
+
+
+def test_starting_the_lambda_doesnt_import_boto3():
+    # boto3 takes a good part of a second to import, so only commands that need it load it
+    code = "import sys, wordbot.handlers.interactions; sys.exit('boto3' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

@@ -9,6 +9,7 @@ Every Lambda logs to its own CloudWatch log group, kept 14 days. The bot token l
 SSM Parameter Store (scripts/put_token.py puts it there), never in this template.
 
     /wordbot setup --> Lambda (interactions) --starts--> Lambda (worker) --> S3 archive
+    /wordbot stats --> Lambda (interactions) --one Query--> DynamoDB table
 """
 
 from __future__ import annotations
@@ -107,6 +108,7 @@ class WordbotStack(cdk.Stack):
             handler="wordbot.handlers.interactions.handler",
             timeout=cdk.Duration.seconds(5),  # Discord gives up after 3 seconds anyway
             environment={"DISCORD_PUBLIC_KEY": public_key},  # a public key: safe here
+            memory_size=512,  # more memory means more CPU, so cold starts are quicker
         )
 
         api = apigw.HttpApi(self, "Api", description="Discord interactions endpoint for wordbot")
@@ -215,11 +217,19 @@ class WordbotStack(cdk.Stack):
         worker.grant_invoke(interactions)
         interactions.add_environment("WORKER_FUNCTION_NAME", worker.function_name)
 
+        # --- Stats commands (Phase 4): read a server's rows, and nothing else ---
+        table.grant(interactions, "dynamodb:Query")
+        interactions.add_environment("TABLE_NAME", table.table_name)
+
         # --- Printed after every deploy ---
         outputs = {
             "InteractionsEndpointUrl": (
                 f"{api.url}interactions",
                 "Paste into Discord Developer Portal > General Information",
+            ),
+            "InteractionsFunctionName": (
+                interactions.function_name,
+                "The Lambda that answers slash commands",
             ),
             "LogGroupName": (
                 interactions_logs.log_group_name,
@@ -247,6 +257,7 @@ class WordbotStack(cdk.Stack):
         timeout: cdk.Duration,
         environment: dict[str, str],
         retry_attempts: int = 2,
+        memory_size: int = 256,
     ) -> tuple[lambda_.Function, logs.LogGroup]:
         """A Lambda running wordbot's code, with its own log group kept 14 days."""
         log_group = logs.LogGroup(
@@ -263,7 +274,7 @@ class WordbotStack(cdk.Stack):
             architecture=ARCHITECTURE,
             handler=handler,
             code=self.code,
-            memory_size=256,
+            memory_size=memory_size,
             timeout=timeout,
             environment=environment,
             log_group=log_group,

@@ -1,11 +1,11 @@
 """What scripts/register_commands.py tells Discord about /wordbot.
 
 Everything is one command, /wordbot, with a subcommand per feature, so wordbot takes
-a single name in every server. Phase 3 adds setup; stats, leaderboard and group are
-added here as each one is built.
+a single name in every server. Run scripts/register_commands.py after changing this.
 """
 
 SUB_COMMAND = 1  # Discord's option type for a subcommand
+USER = 6  # option type: pick a member of the server
 CHANNEL = 7  # option type: pick a channel
 GUILD_TEXT = 0  # channel type: an ordinary text channel
 CHAT_INPUT = 1  # a slash command typed in the message box
@@ -32,6 +32,19 @@ COMMANDS = [
                         "description": "The channel the Wordle app posts its results in",
                         "required": True,
                         "channel_types": [GUILD_TEXT],
+                    }
+                ],
+            },
+            {
+                "type": SUB_COMMAND,
+                "name": "stats",
+                "description": "A player's Wordle card: average, streaks, crowns and guesses",
+                "options": [
+                    {
+                        "type": USER,
+                        "name": "player",
+                        "description": "Whose card to show (leave out for your own)",
+                        "required": False,
                     }
                 ],
             },

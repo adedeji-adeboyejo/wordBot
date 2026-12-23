@@ -44,7 +44,11 @@ def test_every_lambda_runs_python_314_on_arm(template):
     for props in wordbot_functions(template).values():
         assert props["Runtime"] == "python3.14"
         assert props["Architectures"] == ["arm64"]
-        assert props["MemorySize"] == 256
+
+
+def test_only_interactions_gets_the_bigger_memory(template):
+    memory = {h.split(".")[2]: p["MemorySize"] for h, p in wordbot_functions(template).items()}
+    assert memory == {"interactions": 512, "parser_fn": 256, "collector": 256, "worker": 256}
 
 
 def test_interactions_lambda(template):
@@ -146,6 +150,7 @@ def test_every_log_group_is_kept_two_weeks(template):
     "name",
     [
         "InteractionsEndpointUrl",
+        "InteractionsFunctionName",
         "LogGroupName",
         "BucketName",
         "TableName",
@@ -270,11 +275,22 @@ def test_interactions_lambda_knows_the_worker(template):
     assert variables["WORKER_FUNCTION_NAME"] == {"Ref": logical_id_of(template, "worker")}
 
 
-def test_interactions_lambda_may_start_the_worker_and_nothing_more(template):
+def test_interactions_lambda_may_start_the_worker_and_query_the_table_only(template):
     statements = statements_for(template, "interactions")
-    actions = []
+    resources = {}
     for statement in statements:
         action = statement["Action"]
-        actions.extend([action] if isinstance(action, str) else action)
-    assert actions == ["lambda:InvokeFunction"]
-    assert logical_id_of(template, "worker") in json.dumps(statements)
+        for one in [action] if isinstance(action, str) else action:
+            resources[one] = json.dumps(statement["Resource"])
+    assert set(resources) == {"lambda:InvokeFunction", "dynamodb:Query"}
+    assert logical_id_of(template, "worker") in resources["lambda:InvokeFunction"]
+    [table_id] = template.find_resources("AWS::DynamoDB::Table")
+    assert table_id in resources["dynamodb:Query"]
+
+
+def test_interactions_lambda_knows_the_table(template):
+    variables = wordbot_functions(template)["wordbot.handlers.interactions.handler"]["Environment"][
+        "Variables"
+    ]
+    [table_id] = template.find_resources("AWS::DynamoDB::Table")
+    assert variables["TABLE_NAME"] == {"Ref": table_id}

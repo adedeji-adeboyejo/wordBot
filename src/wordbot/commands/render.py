@@ -10,13 +10,20 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from wordbot.core.analytics.group import AverageLeaderboard
+from wordbot.core.analytics.group import (
+    AverageLeaderboard,
+    CrownLeaderboard,
+    GroupStreak,
+    Participation,
+)
 from wordbot.core.analytics.players import PlayerStats
 
 GREEN = 0x6AAA64  # the stripe down the embed's left side
 BAR_WIDTH = 19  # longest bar, in characters; keeps the graph on one line on a phone
 FAIL_NOTE = "a fail counts as 7"
 MAX_ROWS = 15  # players listed on a leaderboard before "and N more"
+GROUP_ROWS = 5  # players in each list on the group card
+BREAKS_SHOWN = 3
 PERIOD_NAMES = {"week": "this week", "month": "this month", "all": "all time"}
 
 MARKDOWN = re.compile(r"([\\*_~`|<>\[\]#])")
@@ -91,8 +98,9 @@ def player_embed(stats: PlayerStats, start: date, end: date) -> dict:
     }
 
 
-def count_games(n: int) -> str:
-    return f"{n} game" if n == 1 else f"{n} games"
+def count(n: int, thing: str) -> str:
+    """'1 game', '2 games'."""
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
 def leaderboard_embed(board: AverageLeaderboard) -> dict:
@@ -103,7 +111,7 @@ def leaderboard_embed(board: AverageLeaderboard) -> dict:
     """
     lines = [
         f"**{row.rank}.** {plain(row.name)} · **{row.average_guesses:.2f}** "
-        f"over {count_games(row.played)} · {row.solve_rate:.0%} solved"
+        f"over {count(row.played, 'game')} · {row.solve_rate:.0%} solved"
         for row in board.rows[:MAX_ROWS]
     ]
     if len(board.rows) > MAX_ROWS:
@@ -113,12 +121,12 @@ def leaderboard_embed(board: AverageLeaderboard) -> dict:
         lines.append(f"Nobody has enough games yet{when}.")
 
     if board.not_ranked:
-        waiting = [f"{plain(name)} ({count_games(n)})" for name, n in board.not_ranked[:MAX_ROWS]]
+        waiting = [f"{plain(name)} ({count(n, 'game')})" for name, n in board.not_ranked[:MAX_ROWS]]
         if len(board.not_ranked) > MAX_ROWS:
             waiting.append(f"and {len(board.not_ranked) - MAX_ROWS} more")
         lines += ["", f"Not ranked yet: {', '.join(waiting)}"]
 
-    footer = [f"{count_games(board.min_games)} to rank", FAIL_NOTE]
+    footer = [f"{count(board.min_games, 'game')} to rank", FAIL_NOTE]
     if board.start and board.end:  # None when the server has no summaries at all
         footer.insert(0, date_range(board.start, board.end))
     return {
@@ -126,4 +134,49 @@ def leaderboard_embed(board: AverageLeaderboard) -> dict:
         "color": GREEN,
         "description": "\n".join(lines),
         "footer": {"text": " · ".join(footer)},
+    }
+
+
+def top(lines: list[str]) -> str:
+    """The first GROUP_ROWS lines, then how many were left out."""
+    shown = lines[:GROUP_ROWS]
+    if len(lines) > GROUP_ROWS:
+        shown.append(f"and {len(lines) - GROUP_ROWS} more")
+    return "\n".join(shown)
+
+
+def streak_text(streak: GroupStreak) -> str:
+    """Current and longest, then the latest breaks, newest first."""
+    lines = [f"**{count(streak.current, 'day')}** now, {count(streak.longest, 'day')} longest"]
+    for b in reversed(streak.breaks[-BREAKS_SHOWN:]):
+        lines.append(
+            f"Broke at {count(b.length, 'day')} after {date_range(b.last_day, b.last_day)}, "
+            f"restarted {date_range(b.restarted_on, b.restarted_on)}"
+        )
+    if not streak.breaks:
+        lines.append("No breaks on record")
+    return "\n".join(lines)
+
+
+def group_embed(streak: GroupStreak, crowns: CrownLeaderboard, players: Participation) -> dict:
+    """The whole group's card. The streak is all time; the rest covers the chosen period."""
+    crown_lines = [f"**{r.rank}.** {plain(r.name)} · {r.crowns}/{r.played}" for r in crowns.rows]
+    active_lines = [f"{plain(r.name)} · {count(r.games, 'game')}" for r in players.activity]
+    busiest, most = players.busiest_day
+    dates = date_range(players.start, players.end)
+    return {
+        "title": f"Group stats · {PERIOD_NAMES[players.period]}",
+        "color": GREEN,
+        "fields": [
+            field("Channel streak (all time)", streak_text(streak), inline=False),
+            field("Crowns", top(crown_lines) or "No crowns yet"),
+            field("Most active", top(active_lines) or "Nobody yet"),
+            field(
+                "Players",
+                f"{players.average_players:.1f} a day on average\n"
+                f"Busiest: {date_range(busiest, busiest)}, {count(most, 'player')}",
+                inline=False,
+            ),
+        ],
+        "footer": {"text": f"{PERIOD_NAMES[players.period].capitalize()} · {dates}"},
     }

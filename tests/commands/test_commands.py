@@ -41,7 +41,13 @@ def test_every_command_and_option_follows_discords_naming_rules():
 def test_wordbot_is_one_command_with_a_subcommand_per_feature():
     assert [c["name"] for c in COMMANDS] == ["wordbot"]
     subcommands = COMMANDS[0]["options"]
-    assert [option["name"] for option in subcommands] == ["ping", "setup", "stats", "leaderboard"]
+    assert [option["name"] for option in subcommands] == [
+        "ping",
+        "setup",
+        "stats",
+        "leaderboard",
+        "group",
+    ]
     assert {option["name"] for option in subcommands} == set(SUBCOMMANDS)
     assert all(option["type"] == 1 for option in subcommands)  # 1 = SUB_COMMAND
 
@@ -63,9 +69,10 @@ def test_stats_takes_an_optional_player():
     assert player["required"] is False
 
 
-def test_leaderboard_takes_an_optional_period():
-    leaderboard = next(o for o in COMMANDS[0]["options"] if o["name"] == "leaderboard")
-    [period] = leaderboard["options"]
+@pytest.mark.parametrize("name", ["leaderboard", "group"])
+def test_leaderboard_and_group_take_an_optional_period(name):
+    subcommand = next(o for o in COMMANDS[0]["options"] if o["name"] == name)
+    [period] = subcommand["options"]
     assert period["name"] == "period"
     assert period["type"] == 3  # STRING
     assert period["required"] is False

@@ -8,11 +8,21 @@ import pytest
 from wordbot.commands.render import (
     date_range,
     distribution_bars,
+    group_embed,
     leaderboard_embed,
     plain,
     player_embed,
 )
-from wordbot.core.analytics.group import AverageLeaderboard, AverageRow
+from wordbot.core.analytics.group import (
+    ActivityRow,
+    AverageLeaderboard,
+    AverageRow,
+    CrownLeaderboard,
+    CrownRow,
+    GroupStreak,
+    Participation,
+    StreakBreak,
+)
 from wordbot.core.analytics.players import PlayerStats
 
 START, END = date(2026, 8, 17), date(2026, 12, 19)
@@ -170,3 +180,47 @@ def test_the_longest_possible_board_fits_in_an_embed():
 def test_an_empty_board_says_so(period, expected):
     embed = leaderboard_embed(board(not_ranked=[("Cy", 2)], period=period))
     assert embed["description"].splitlines() == [expected, "", "Not ranked yet: Cy (2 games)"]
+
+
+DEC_1, DEC_19 = date(2026, 12, 1), date(2026, 12, 19)
+
+
+def group_card(breaks=(), crowns=(), activity=()) -> dict[str, str]:
+    """The group card's fields, by name, for made-up numbers."""
+    embed = group_embed(
+        GroupStreak(current=1, longest=45, as_of=DEC_19, breaks=tuple(breaks)),
+        CrownLeaderboard("month", DEC_1, DEC_19, tuple(crowns)),
+        Participation("month", DEC_1, DEC_19, 1, ((DEC_1, 1),), 1.0, (DEC_1, 1), tuple(activity)),
+    )
+    assert embed["footer"]["text"] == "This month · Tue 1 Dec to Sat 19 Dec 2026"
+    assert all(1 <= len(f["value"]) <= 1024 for f in embed["fields"])  # Discord's limits
+    return {f["name"]: f["value"] for f in embed["fields"]}
+
+
+def test_streak_breaks_show_their_dates_newest_first_and_stop_at_three():
+    breaks = [
+        StreakBreak(last_day=date(2026, m, 3), length=m, restarted_on=date(2026, m, 5))
+        for m in (8, 9, 10, 11)
+    ]
+    assert group_card(breaks)["Channel streak (all time)"].splitlines() == [
+        "**1 day** now, 45 days longest",
+        "Broke at 11 days after Tue 3 Nov 2026, restarted Thu 5 Nov 2026",
+        "Broke at 10 days after Sat 3 Oct 2026, restarted Mon 5 Oct 2026",
+        "Broke at 9 days after Thu 3 Sep 2026, restarted Sat 5 Sep 2026",
+    ]
+
+
+def test_group_lists_stop_at_five_and_fit_the_longest_names():
+    name = "_" * 32
+    crowns = [CrownRow(i, f"id:{i}", name, 1000, 1000) for i in range(1, 8)]
+    activity = [ActivityRow(f"id:{i}", name, 1000) for i in range(1, 6)]
+    fields = group_card(crowns=crowns, activity=activity)
+    assert len(fields["Crowns"].splitlines()) == 6
+    assert fields["Crowns"].endswith("and 2 more")
+    assert len(fields["Most active"].splitlines()) == 5
+
+
+def test_a_period_where_everyone_failed_has_no_crowns():
+    fields = group_card()
+    assert fields["Crowns"] == "No crowns yet"
+    assert fields["Players"] == "1.0 a day on average\nBusiest: Tue 1 Dec 2026, 1 player"

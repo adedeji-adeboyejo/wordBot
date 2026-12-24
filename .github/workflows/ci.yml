@@ -1,0 +1,48 @@
+# CI: check every pull request, and every push to main, before it can be merged.
+#
+# Runs the same three checks you run on your laptop: ruff's lint, ruff's formatting
+# check, and the full pytest suite. The tests fake AWS with moto, so this job needs
+# no AWS access, no secrets and no .env file.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read  # read the code; this job never writes to the repo
+
+concurrency:  # a newer push to the same branch cancels the older run
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:  # the check's name on pull requests; the ruleset in step 5a requires it
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip  # reuse downloaded packages between runs
+          cache-dependency-path: pyproject.toml
+
+      # The CDK runs on Node.js, which GitHub's Ubuntu runners already have, so the
+      # stack tests in tests/infra work here as they do on your laptop.
+      - name: Install wordbot with its test and infra tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,infra]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Formatting
+        run: ruff format --check .
+
+      - name: Tests
+        run: pytest

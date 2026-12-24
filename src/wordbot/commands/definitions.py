@@ -140,6 +140,11 @@ COMMANDS = [
                 "name": "remember-me",
                 "description": "Undo forget-me: count your games here again, with your history",
             },
+            {
+                "type": SUB_COMMAND,
+                "name": "help",
+                "description": "What each wordbot command does",
+            },
         ],
     },
 ]

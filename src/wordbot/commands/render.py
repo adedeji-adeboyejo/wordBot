@@ -21,8 +21,9 @@ from wordbot.core.analytics.players import PlayerStats
 
 GREEN = 0x6AAA64  # the stripe down the embed's left side
 BAR_WIDTH = 19  # longest bar, in characters; keeps the graph on one line on a phone
-FAIL_NOTE = "a fail counts as 7"
+FAIL_NOTE = "a fail counts as 7 guesses"
 MAX_ROWS = 15  # players listed on a leaderboard before "and N more"
+NAME_WIDTH = 12  # longest name in the leaderboard table; keeps a row on one line on a phone
 GROUP_ROWS = 5  # players in each list on the group card
 BREAKS_SHOWN = 3
 PERIOD_NAMES = {"week": "this week", "month": "this month", "all": "all time"}
@@ -93,11 +94,14 @@ def player_embed(
             field("Games", str(stats.played)),
             field("Solved", f"{stats.solved} ({stats.solve_rate:.0%})"),
             field("Failed", f"{stats.failed} ({stats.fail_rate:.0%})"),
-            field("Average", f"{stats.average_guesses:.2f}"),
-            field("Win average", "-" if win_average is None else f"{win_average:.2f}"),
-            field("Crowns", f"{stats.crowns}/{stats.played}"),
+            field("Average guesses", f"{stats.average_guesses:.2f}"),
+            field(
+                "Average guesses when solved",
+                "-" if win_average is None else f"{win_average:.2f}",
+            ),
+            field("Crowns (wins)", f"{stats.crowns}/{stats.played}"),
             field("Play streak", f"{stats.current_streak} now, {stats.longest_streak} longest"),
-            field("Win streak", f"{stats.longest_win_streak} longest"),
+            field("Solve streak", f"{stats.longest_win_streak} longest"),
             field(
                 "Guess distribution",
                 f"```\n{distribution_bars(stats.distribution)}\n```",
@@ -113,17 +117,41 @@ def count(n: int, thing: str) -> str:
     return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
-def leaderboard_embed(board: AverageLeaderboard, timezone: str = DEFAULT_TIMEZONE) -> dict:
-    """Players ranked by average guesses, then who hasn't played enough to be ranked.
+def short_name(name: str) -> str:
+    """A display name for the leaderboard table: one line, at most NAME_WIDTH characters.
 
-    The ranks are bold because Discord turns lines starting "1." into a list of its own
-    and renumbers it, which would undo shared places (1, 2, 2, 4).
+    The table is a code block, where Discord shows text exactly as written, so names
+    need no escaping. A backtick could end the block early, so it becomes a quote mark.
     """
-    lines = [
-        f"**{row.rank}.** {plain(row.name)} · **{row.average_guesses:.2f}** "
-        f"over {count(row.played, 'game')} · {row.solve_rate:.0%} solved"
-        for row in board.rows[:MAX_ROWS]
-    ]
+    name = " ".join(name.split()).replace("`", "'")
+    return name if len(name) <= NAME_WIDTH else name[: NAME_WIDTH - 1] + "…"
+
+
+def table_row(rank: str, name: str, average: str, games: str, solved: str) -> str:
+    """One line of the leaderboard table, with every column lined up."""
+    return f"{rank:>2}  {name:<{NAME_WIDTH}}  {average:>11}  {games:>5}  {solved:>6}"
+
+
+def leaderboard_embed(board: AverageLeaderboard, timezone: str = DEFAULT_TIMEZONE) -> dict:
+    """Players ranked by average guesses, as a table, then who hasn't played enough yet.
+
+    Discord doesn't draw Markdown tables, so the table is a code block with fixed-width
+    columns, which line up on desktop and on a phone. Tied players share a rank (1, 2, 2, 4).
+    """
+    lines = []
+    if board.rows:
+        table = [table_row("#", "Player", "Avg guesses", "Games", "Solved")]
+        table += [
+            table_row(
+                str(row.rank),
+                short_name(row.name),
+                f"{row.average_guesses:.2f}",
+                str(row.played),
+                f"{row.solve_rate:.0%}",
+            )
+            for row in board.rows[:MAX_ROWS]
+        ]
+        lines += ["```", *table, "```"]
     if len(board.rows) > MAX_ROWS:
         lines.append(f"and {len(board.rows) - MAX_ROWS} more")
     if not lines:
@@ -184,7 +212,7 @@ def group_embed(
         "color": GREEN,
         "fields": [
             field("Channel streak (all time)", streak_text(streak), inline=False),
-            field("Crowns", top(crown_lines) or "No crowns yet"),
+            field("Crowns (wins)", top(crown_lines) or "No crowns yet"),
             field("Most active", top(active_lines) or "Nobody yet"),
             field(
                 "Players",

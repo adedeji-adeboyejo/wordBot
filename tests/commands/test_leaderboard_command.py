@@ -40,12 +40,16 @@ def test_a_board_checked_by_hand(stored_guild):
     # The latest game day, 30 Nov 2026, is a Monday, so the week is that one day
     [embed] = dispatch(leaderboard_interaction(stored_guild))["data"]["embeds"]
     lines = embed["description"].splitlines()
-    assert lines[0] == "**1.** player1 · **3.00** over 1 game · 100% solved"
-    assert [line.split(".")[0] for line in lines] == [
-        "**1", "**1", "**3", "**4", "**4", "**4", "**7", "**7", "**9",
+    table = lines[lines.index("```") + 1 : lines.index("```", 1)]
+    assert table[0] == " #  Player        Avg guesses  Games  Solved"
+    assert table[1] == " 1  player1              3.00      1    100%"
+    assert [line.split()[0] for line in table[1:]] == [
+        "1", "1", "3", "4", "4", "4", "7", "7", "9",
     ]  # fmt: skip
-    assert lines[-1] == "**9.** player17 · **7.00** over 1 game · 0% solved"
-    assert embed["footer"]["text"] == "Mon 30 Nov 2026 · 1 game to rank · a fail counts as 7"
+    assert table[-1] == " 9  player17             7.00      1      0%"
+    assert embed["footer"]["text"] == (
+        "Mon 30 Nov 2026 · 1 game to rank · a fail counts as 7 guesses"
+    )
 
 
 def test_the_number_of_rows_read_is_reported(stored_guild):

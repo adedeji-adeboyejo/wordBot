@@ -12,7 +12,7 @@ uses to do that, is only added when you name the repo, and you deploy it yoursel
                                     # if the account already has GitHub's OIDC provider
 
 Settings come from the repo's .env (see .env.example). envcheck stops with a clear message
-if DISCORD_PUBLIC_KEY or WORDLE_APP_ID is missing or doesn't look right.
+if DISCORD_PUBLIC_KEY, WORDLE_APP_ID or ALERT_EMAIL is missing or doesn't look right.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ REGION = "ca-central-1"
 load_dotenv(REPO / ".env")
 public_key = require("DISCORD_PUBLIC_KEY")
 wordle_app_id = require("WORDLE_APP_ID")  # the collector archives only its messages
+alert_email = require("ALERT_EMAIL")  # where the error alarm sends its emails
 
 app = cdk.App()
 WordbotStack(
@@ -37,6 +38,7 @@ WordbotStack(
     "Wordbot",
     public_key=public_key,
     wordle_app_id=wordle_app_id,
+    alert_email=alert_email,
     env=cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION),
     description="wordbot: Wordle stats for Discord servers",
 )

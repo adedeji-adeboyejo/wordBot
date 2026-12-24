@@ -19,6 +19,7 @@ from pathlib import Path
 SNOWFLAKE = re.compile(r"\d{17,20}")  # every Discord ID: 17 to 20 digits
 PUBLIC_KEY = re.compile(r"[0-9a-fA-F]{64}")  # an Ed25519 public key in hex
 BOT_TOKEN = re.compile(r"[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{20,}")
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")  # one @, and a dot after it
 PLACEHOLDER = re.compile(r"paste|[<>\s]", re.IGNORECASE)
 
 PORTAL = "Discord Developer Portal > your app"
@@ -55,6 +56,11 @@ SETTINGS: dict[str, tuple[re.Pattern, str, str]] = {
         SNOWFLAKE,
         "17 to 20 digits",
         "make_fixtures.py's output (or right-click the Wordle app > Copy User ID)",
+    ),
+    "ALERT_EMAIL": (
+        EMAIL,
+        "an email address",
+        "the address that should get wordbot's error alerts",
     ),
 }
 

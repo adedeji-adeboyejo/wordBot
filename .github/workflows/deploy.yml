@@ -9,6 +9,7 @@
 #   AWS_DEPLOY_ROLE_ARN   the DeployRoleArn output of the WordbotGithub stack
 #   DISCORD_PUBLIC_KEY    from your .env (not secret)
 #   WORDLE_APP_ID         from your .env (not secret)
+#   ALERT_EMAIL           from your .env: where the error alarm emails (step 5c)
 
 name: deploy
 
@@ -71,4 +72,5 @@ jobs:
         env:
           DISCORD_PUBLIC_KEY: ${{ vars.DISCORD_PUBLIC_KEY }}
           WORDLE_APP_ID: ${{ vars.WORDLE_APP_ID }}
+          ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
         run: cdk deploy Wordbot --require-approval never --progress events

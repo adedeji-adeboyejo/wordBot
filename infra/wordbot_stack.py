@@ -24,6 +24,8 @@ import aws_cdk as cdk
 import jsii
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as integrations
+from aws_cdk import aws_cloudwatch as cloudwatch
+from aws_cdk import aws_cloudwatch_actions as cw_actions
 from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
@@ -31,12 +33,18 @@ from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_notifications as s3n
+from aws_cdk import aws_sns as sns
+from aws_cdk import aws_sns_subscriptions as subscriptions
 from aws_cdk import aws_ssm as ssm
 from constructs import Construct
 
 REPO = Path(__file__).resolve().parent.parent
 TABLE_NAME = "wordbot"
 REGISTERED_INDEX = "Registered"  # must match wordbot.adapters.store_dynamo
+ALARM_NAME = "wordbot-errors"
+ALARM_PERIOD = cdk.Duration.minutes(5)
+METRIC_NAMESPACE = "wordbot"
+ERROR_LINES_METRIC = "ErrorLines"  # log lines with "level": "error", from every function
 TOKEN_PARAMETER = "/wordbot/discord-bot-token"  # must match scripts/put_token.py
 RUNTIME = lambda_.Runtime.PYTHON_3_14
 ARCHITECTURE = lambda_.Architecture.ARM_64  # Graviton: cheaper per millisecond than x86
@@ -96,6 +104,7 @@ class WordbotStack(cdk.Stack):
         *,
         public_key: str,
         wordle_app_id: str,
+        alert_email: str,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -221,6 +230,63 @@ class WordbotStack(cdk.Stack):
         table.grant(interactions, "dynamodb:Query")
         interactions.add_environment("TABLE_NAME", table.table_name)
 
+        # --- Error alarm (Phase 5c): one email when anything goes wrong ---
+        # Two kinds of error count: a Lambda run that fails (its Errors metric), and a log
+        # line with "level": "error", which is how wordbot reports problems it handles
+        # itself, such as a summary it couldn't parse.
+        alerts = sns.Topic(self, "Alerts", display_name="wordbot alerts")
+        alerts.add_subscription(subscriptions.EmailSubscription(alert_email))
+
+        functions = {
+            "Interactions": (interactions, interactions_logs),
+            "Parser": (parser, parser_logs),
+            "Collector": (collector, collector_logs),
+            "Worker": (worker, worker_logs),
+        }
+        counted: dict[str, cloudwatch.IMetric] = {}
+        for name, (function, log_group) in functions.items():
+            counted[f"{name.lower()}Failures"] = function.metric_errors(
+                period=ALARM_PERIOD, statistic="Sum"
+            )
+            logs.MetricFilter(
+                self,
+                f"{name}ErrorLines",
+                log_group=log_group,
+                metric_namespace=METRIC_NAMESPACE,
+                metric_name=ERROR_LINES_METRIC,
+                filter_pattern=logs.FilterPattern.string_value("$.level", "=", "error"),
+                metric_value="1",
+            )
+        counted["errorLines"] = cloudwatch.Metric(
+            namespace=METRIC_NAMESPACE,
+            metric_name=ERROR_LINES_METRIC,
+            period=ALARM_PERIOD,
+            statistic="Sum",
+        )
+
+        alarm = cloudwatch.Alarm(
+            self,
+            "ErrorAlarm",
+            alarm_name=ALARM_NAME,
+            alarm_description=(
+                "A wordbot Lambda failed or logged an error in the last 5 minutes. "
+                'Check each function\'s log group for lines with "level": "error".'
+            ),
+            metric=cloudwatch.MathExpression(
+                # FILL(..., 0): a metric with no data in a period counts as no errors
+                expression=" + ".join(f"FILL({key}, 0)" for key in counted),
+                using_metrics=counted,
+                period=ALARM_PERIOD,
+                label="wordbot errors",
+            ),
+            threshold=1,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            evaluation_periods=1,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        alarm.add_alarm_action(cw_actions.SnsAction(alerts))
+        alarm.add_ok_action(cw_actions.SnsAction(alerts))  # and one when it's fixed
+
         # --- Printed after every deploy ---
         outputs = {
             "InteractionsEndpointUrl": (
@@ -244,6 +310,7 @@ class WordbotStack(cdk.Stack):
             ),
             "CollectorLogGroupName": (collector_logs.log_group_name, "The collector's logs"),
             "WorkerLogGroupName": (worker_logs.log_group_name, "The backfill worker's logs"),
+            "ErrorAlarmName": (alarm.alarm_name, "Emails ALERT_EMAIL when anything fails"),
         }
         for name, (value, description) in outputs.items():
             cdk.CfnOutput(self, name, value=value, description=description)

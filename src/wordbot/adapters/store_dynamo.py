@@ -5,6 +5,7 @@ Everything for a server shares the partition key GUILD#<guild_id>:
     SK = CONFIG                           channel, last message seen, timezone, ...
     SK = DAY#<YYYY-MM-DD>                 the summary: streak, puzzle, display names
     SK = RESULT#<YYYY-MM-DD>#<player_key> one player's score that day
+    SK = OPTOUT#<player_key>              a player who ran /wordbot forget-me here
 
 The rows hold exactly what a DailySummary holds, so load_summaries() rebuilds the same
 objects the Phase 1 stats already take. summary_to_items() and items_to_summaries() do
@@ -16,6 +17,7 @@ Functions take a boto3 DynamoDB Table resource, so tests can pass one that moto 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -211,9 +213,15 @@ def get_config(table, guild_id: str) -> dict | None:
 
 
 def delete_history(table, guild_id: str) -> int:
-    """Delete a server's day and result rows, keeping its config row. Returns how many."""
+    """Delete a server's day and result rows. Returns how many.
+
+    The config row stays, and so do opt-out rows: a player who ran forget-me stays out
+    when the history is imported again.
+    """
     items = query_items(table, guild_id, consistent=True)
-    keys = [{"PK": i["PK"], "SK": i["SK"]} for i in items if i["SK"] != "CONFIG"]
+    keys = [
+        {"PK": i["PK"], "SK": i["SK"]} for i in items if i["SK"].startswith(("DAY#", "RESULT#"))
+    ]
     with table.batch_writer() as batch:  # sends 25 at a time and retries what's left over
         for key in keys:
             batch.delete_item(Key=key)
@@ -301,3 +309,109 @@ def mark_backfill_done(table, guild_id: str) -> None:
         UpdateExpression="SET backfill_done = :done",
         ExpressionAttributeValues={":done": True},
     )
+
+
+# --- Players who opted out (Phase 5d) ----------------------------------------------
+
+
+def optout_sk(player_key: str) -> str:
+    return f"OPTOUT#{player_key}"
+
+
+def player_key_of(user_id: str) -> str:
+    return Player(user_id=user_id).key
+
+
+def opt_out(table, guild_id: str, user_id: str, *, now: datetime | None = None) -> None:
+    """Mark a player as opted out of this server, so the parser skips them from now on.
+
+    Written before their rows are deleted, so a summary parsed in between can't add
+    them back.
+    """
+    table.update_item(  # an update, so running it again keeps the names already saved
+        Key={"PK": guild_pk(guild_id), "SK": optout_sk(player_key_of(user_id))},
+        UpdateExpression="SET user_id = :id, opted_out_at = if_not_exists(opted_out_at, :at)",
+        ExpressionAttributeValues={":id": user_id, ":at": stored_time(now or datetime.now(UTC))},
+    )
+
+
+def opt_back_in(table, guild_id: str, user_id: str) -> bool:
+    """Remove a player's opt-out. False if they hadn't opted out."""
+    reply = table.delete_item(
+        Key={"PK": guild_pk(guild_id), "SK": optout_sk(player_key_of(user_id))},
+        ReturnValues="ALL_OLD",
+    )
+    return "Attributes" in reply
+
+
+def opted_out(table, guild_id: str) -> dict[str, set[str]]:
+    """Opted-out players: user ID -> the plain names they have been shown by (casefolded).
+
+    The names come from the opt-out row, which forget_player() fills in, so plain-text
+    @name results for the same person are skipped too.
+    """
+    page = table.query(
+        KeyConditionExpression=Key("PK").eq(guild_pk(guild_id)) & Key("SK").begins_with("OPTOUT#"),
+        ConsistentRead=True,
+    )
+    return {item["user_id"]: set(item.get("names", [])) for item in page["Items"]}
+
+
+def without_players(summary: DailySummary, players: dict[str, set[str]]) -> DailySummary:
+    """The summary minus opted-out players: their results, plain-name ones included,
+    and their display names. Nothing else changes, so the crown stays where it was."""
+    if not players:
+        return summary
+    names = set().union(*players.values())
+    names |= {
+        summary.display_names[uid].casefold() for uid in players if uid in summary.display_names
+    }
+    keys = {player_key_of(uid) for uid in players} | {f"name:{n}" for n in names}
+    return replace(
+        summary,
+        results=tuple(r for r in summary.results if r.player.key not in keys),
+        display_names={u: n for u, n in summary.display_names.items() if u not in players},
+        usernames={u: n for u, n in summary.usernames.items() if u not in players},
+    )
+
+
+def forget_player(table, guild_id: str, user_id: str, *, now: datetime | None = None) -> int:
+    """Delete everything stored about one player in one server. Returns results deleted.
+
+    Opts them out first, then deletes their result rows: by user ID, and by the plain
+    names the day rows show they went by, which is how the stats link a plain @name to
+    them. Finally their name comes out of every day row's display names. Running it
+    again deletes whatever is left, so a stopped run is fixed by running it again.
+    """
+    opt_out(table, guild_id, user_id, now=now)
+    items = query_items(table, guild_id, consistent=True)
+    days = [i for i in items if i["SK"].startswith("DAY#")]
+    marker = next(i for i in items if i["SK"] == optout_sk(player_key_of(user_id)))
+    names = set(marker.get("names", [])) | {
+        str(day["display_names"][user_id]).casefold()
+        for day in days
+        if user_id in (day.get("display_names") or {})
+    }
+    keys = {player_key_of(user_id)} | {f"name:{n}" for n in names}
+    results = [
+        i for i in items if i["SK"].startswith("RESULT#") and i["SK"].split("#", 2)[2] in keys
+    ]
+
+    table.update_item(  # remember the names, so the parser skips plain @name results too
+        Key={"PK": guild_pk(guild_id), "SK": optout_sk(player_key_of(user_id))},
+        UpdateExpression="SET #names = :names",
+        ExpressionAttributeNames={"#names": "names"},
+        ExpressionAttributeValues={":names": sorted(names)},
+    )
+    with table.batch_writer() as batch:
+        for item in results:
+            batch.delete_item(Key={"PK": item["PK"], "SK": item["SK"]})
+    for day in days:
+        if user_id in (day.get("display_names") or {}):
+            table.update_item(
+                Key={"PK": day["PK"], "SK": day["SK"]},
+                UpdateExpression="REMOVE display_names.#id",
+                ExpressionAttributeNames={"#id": user_id},
+            )
+    log(level="info", outcome="player_forgotten", guild_id=guild_id, results=len(results))
+    return len(results)

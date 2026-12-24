@@ -130,6 +130,16 @@ COMMANDS = [
                     }
                 ],
             },
+            {
+                "type": SUB_COMMAND,
+                "name": "forget-me",
+                "description": "Delete your Wordle results here and stop counting your games",
+            },
+            {
+                "type": SUB_COMMAND,
+                "name": "remember-me",
+                "description": "Undo forget-me: count your games here again, with your history",
+            },
         ],
     },
 ]

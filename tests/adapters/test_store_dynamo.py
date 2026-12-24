@@ -10,15 +10,20 @@ import pytest
 from wordbot.adapters.store_dynamo import (
     advance_last_message_id,
     delete_history,
+    forget_player,
     get_config,
     guild_pk,
     items_to_summaries,
     load_summaries,
+    opt_back_in,
+    opt_out,
+    opted_out,
     put_config,
     query_items,
     registered_guilds,
     save_summary,
     summary_to_items,
+    without_players,
 )
 from wordbot.core.models import Player, Result
 from wordbot.core.parser import parse_summary
@@ -203,3 +208,92 @@ def test_delete_history_clears_more_than_one_batch(table):
         save_summary(table, GUILD, replace(summary, game_date=later))
     assert delete_history(table, GUILD) == 12 * 10  # DynamoDB deletes 25 at a time
     assert query_items(table, GUILD) == []
+
+
+# --- forget-me (Phase 5d) ---------------------------------------------------------
+
+PLAYER_1 = "100000000000000001"  # in every fixture, shown as a mention
+PLAYER_5 = "100000000000000005"  # once shown only as plain text, @player5
+OTHER_GUILD = "999999999999999999"
+
+
+@pytest.fixture
+def two_guilds(table):
+    for guild in (GUILD, OTHER_GUILD):
+        put_config(table, guild, "223456789012345678", last_message_id=1)
+        for summary in fixture_summaries():
+            save_summary(table, guild, summary)
+    return table
+
+
+def results_of(table, guild, user_id, name=None):
+    keys = {f"id:{user_id}"} | ({f"name:{name}"} if name else set())
+    return [
+        i
+        for i in query_items(table, guild)
+        if i["SK"].startswith("RESULT#") and i["SK"].split("#", 2)[2] in keys
+    ]
+
+
+def test_forgetting_deletes_one_players_results_in_one_server(two_guilds):
+    table = two_guilds
+    before = len(results_of(table, GUILD, PLAYER_1))
+    others = len(query_items(table, GUILD)) - before
+    assert forget_player(table, GUILD, PLAYER_1) == before > 0
+    assert results_of(table, GUILD, PLAYER_1) == []
+    assert len(results_of(table, OTHER_GUILD, PLAYER_1)) == before  # other server untouched
+    assert len(query_items(table, GUILD)) == others + 1  # everyone else, plus the opt-out
+
+
+def test_forgetting_also_deletes_plain_name_results_and_display_names(two_guilds):
+    table = two_guilds
+    assert results_of(table, GUILD, PLAYER_5, name="player5")
+    forget_player(table, GUILD, PLAYER_5)
+    assert results_of(table, GUILD, PLAYER_5, name="player5") == []
+    days = [i for i in query_items(table, GUILD) if i["SK"].startswith("DAY#")]
+    assert all(PLAYER_5 not in day.get("display_names", {}) for day in days)
+    assert opted_out(table, GUILD) == {PLAYER_5: {"player5"}}
+
+
+def test_forgetting_twice_is_harmless_and_keeps_the_names(two_guilds):
+    table = two_guilds
+    forget_player(table, GUILD, PLAYER_5)
+    assert forget_player(table, GUILD, PLAYER_5) == 0
+    assert opted_out(table, GUILD) == {PLAYER_5: {"player5"}}
+
+
+def test_a_forgotten_player_is_gone_from_the_stats(two_guilds):
+    forget_player(two_guilds, GUILD, PLAYER_5)
+    for summary in load_summaries(two_guilds, GUILD):
+        keys = {r.player.key for r in summary.results}
+        assert f"id:{PLAYER_5}" not in keys and "name:player5" not in keys
+
+
+def test_opting_back_in_says_whether_there_was_anything_to_undo(table):
+    assert opt_back_in(table, GUILD, PLAYER_1) is False
+    opt_out(table, GUILD, PLAYER_1)
+    assert opted_out(table, GUILD) == {PLAYER_1: set()}
+    assert opt_back_in(table, GUILD, PLAYER_1) is True
+    assert opted_out(table, GUILD) == {}
+
+
+def test_without_players_drops_results_and_names_but_keeps_the_crown():
+    summary = next(
+        s for s in fixture_summaries() if PLAYER_1 in {r.player.user_id for r in s.results}
+    )
+    crowned = [r.player.key for r in summary.results if r.crowned]
+    trimmed = without_players(summary, {PLAYER_1: set()})
+    assert f"id:{PLAYER_1}" not in {r.player.key for r in trimmed.results}
+    assert len(trimmed.results) == len(summary.results) - 1
+    assert PLAYER_1 not in trimmed.display_names
+    assert [r.player.key for r in trimmed.results if r.crowned] == [
+        k for k in crowned if k != f"id:{PLAYER_1}"
+    ]
+    assert without_players(summary, {}) is summary
+
+
+def test_deleting_history_keeps_the_opt_outs(two_guilds):
+    forget_player(two_guilds, GUILD, PLAYER_1)
+    delete_history(two_guilds, GUILD)
+    assert set(opted_out(two_guilds, GUILD)) == {PLAYER_1}
+    assert get_config(two_guilds, GUILD) is not None

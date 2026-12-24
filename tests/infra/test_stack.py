@@ -281,17 +281,24 @@ def test_interactions_lambda_knows_the_worker(template):
     assert variables["WORKER_FUNCTION_NAME"] == {"Ref": logical_id_of(template, "worker")}
 
 
-def test_interactions_lambda_may_start_the_worker_and_query_the_table_only(template):
+def test_interactions_lambda_may_start_the_worker_and_touch_single_rows_only(template):
     statements = statements_for(template, "interactions")
     resources = {}
     for statement in statements:
         action = statement["Action"]
         for one in [action] if isinstance(action, str) else action:
             resources[one] = json.dumps(statement["Resource"])
-    assert set(resources) == {"lambda:InvokeFunction", "dynamodb:Query"}
+    table_actions = {
+        "dynamodb:Query",
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+    }
+    assert set(resources) == {"lambda:InvokeFunction"} | table_actions
     assert logical_id_of(template, "worker") in resources["lambda:InvokeFunction"]
     [table_id] = template.find_resources("AWS::DynamoDB::Table")
-    assert table_id in resources["dynamodb:Query"]
+    for action in table_actions:  # no Scan, no PutItem, no BatchWriteItem
+        assert table_id in resources[action]
 
 
 def test_interactions_lambda_knows_the_table(template):

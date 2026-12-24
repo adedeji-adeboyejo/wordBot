@@ -49,6 +49,8 @@ def test_wordbot_is_one_command_with_a_subcommand_per_feature():
         "stats",
         "leaderboard",
         "group",
+        "forget-me",
+        "remember-me",
     ]
     assert {option["name"] for option in subcommands} == set(SUBCOMMANDS)
     assert all(option["type"] == 1 for option in subcommands)  # 1 = SUB_COMMAND

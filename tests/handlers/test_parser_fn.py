@@ -2,12 +2,13 @@
 
 import json
 from datetime import date
+from pathlib import Path
 from urllib.parse import quote_plus
 
 import pytest
 
 from wordbot.adapters.archive_s3 import put_message
-from wordbot.adapters.store_dynamo import guild_pk, load_summaries
+from wordbot.adapters.store_dynamo import forget_player, guild_pk, load_summaries, opt_out
 from wordbot.core.parser import SummaryParseError
 from wordbot.handlers import parser_fn
 
@@ -89,3 +90,27 @@ def test_an_unreadable_summary_is_logged_and_raised(table, s3, bucket, capsys):
     assert line["message_id"] == "1577213517625560001"
     assert "Z/6" not in json.dumps(line)  # no message text in the logs
     assert table.scan()["Count"] == 0
+
+
+def test_an_opted_out_player_is_left_out(table, s3, bucket, fixture_message):
+    opt_out(table, GUILD, "100000000000000001")
+    parser_fn.handler(archive(s3, bucket, fixture_message("2026-12-01_1099.json")), None)
+    [summary] = load_summaries(table, GUILD)
+    assert "id:100000000000000001" not in {r.player.key for r in summary.results}
+    assert "100000000000000001" not in summary.display_names
+    assert len(summary.results) == 8  # the other eight players are all there
+
+
+def test_a_forgotten_players_plain_name_stays_out_too(table, s3, bucket, fixture_message):
+    for name in sorted(
+        p.name for p in (Path(__file__).parents[1] / "fixtures" / "summaries").glob("*.json")
+    ):
+        parser_fn.handler(archive(s3, bucket, fixture_message(name)), None)
+    forget_player(table, GUILD, "100000000000000005")
+    for name in sorted(
+        p.name for p in (Path(__file__).parents[1] / "fixtures" / "summaries").glob("*.json")
+    ):
+        parser_fn.handler(archive(s3, bucket, fixture_message(name)), None)  # imported again
+    for summary in load_summaries(table, GUILD):
+        keys = {r.player.key for r in summary.results}
+        assert "id:100000000000000005" not in keys and "name:player5" not in keys

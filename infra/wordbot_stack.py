@@ -226,8 +226,16 @@ class WordbotStack(cdk.Stack):
         worker.grant_invoke(interactions)
         interactions.add_environment("WORKER_FUNCTION_NAME", worker.function_name)
 
-        # --- Stats commands (Phase 4): read a server's rows, and nothing else ---
-        table.grant(interactions, "dynamodb:Query")
+        # --- Stats commands (Phase 4): read a server's rows ---
+        # forget-me and remember-me (Phase 5d) also write or delete one player's opt-out
+        # row and read the config row. Deleting a player's results is the worker's job.
+        table.grant(
+            interactions,
+            "dynamodb:Query",
+            "dynamodb:GetItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:DeleteItem",
+        )
         interactions.add_environment("TABLE_NAME", table.table_name)
 
         # --- Error alarm (Phase 5c): one email when anything goes wrong ---

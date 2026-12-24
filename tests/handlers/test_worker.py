@@ -7,7 +7,15 @@ import pytest
 
 from wordbot.adapters import discord_rest, secrets
 from wordbot.adapters.discord_rest import DiscordError
-from wordbot.adapters.store_dynamo import get_config, load_summaries, query_items
+from wordbot.adapters.store_dynamo import (
+    get_config,
+    load_summaries,
+    opt_out,
+    opted_out,
+    put_config,
+    query_items,
+    save_summary,
+)
 from wordbot.handlers import parser_fn, worker
 
 WORDLE = "1211781489931452447"
@@ -240,3 +248,43 @@ def test_stopping_while_deleting_is_fixed_by_running_setup_again(
 
     run_setup(s3, bucket, table, "UTC")
     assert days(table) == [date(2026, 11, 30), date(2026, 12, 3)]
+
+
+# --- forget-me and remember-me (Phase 5d) -------------------------------------------
+
+
+def test_forget_deletes_the_players_rows_and_says_how_many(table, discord, fixture_message):
+    from wordbot.core.parser import parse_summary
+
+    put_config(table, GUILD, CHANNEL, last_message_id=1)
+    save_summary(table, GUILD, parse_summary(fixture_message("2026-12-01_1099.json")))
+    opt_out(table, GUILD, "100000000000000001")
+    event = {**EVENT, "action": "forget", "user_id": "100000000000000001"}
+    assert worker.handler(event, None) == {"outcome": "forgotten", "results": 1}
+    assert discord.replies == [
+        "Deleted your 1 result from this server, and wordbot won't count your games here. "
+        "Run /wordbot remember-me to come back with your history."
+    ]
+    [summary] = load_summaries(table, GUILD)
+    assert "id:100000000000000001" not in {r.player.key for r in summary.results}
+    assert set(opted_out(table, GUILD)) == {"100000000000000001"}
+
+
+def test_a_failed_forget_says_to_run_it_again(monkeypatch, table, discord):
+    def broken(*args, **kwargs):
+        raise RuntimeError("DynamoDB is down")
+
+    monkeypatch.setattr(worker, "forget_player", broken)
+    with pytest.raises(RuntimeError):
+        worker.handler({**EVENT, "action": "forget", "user_id": PERSON}, None)
+    assert "forget-me again" in discord.replies[0]
+
+
+def test_remember_reimports_and_welcomes_the_player_back(table, discord):
+    discord.messages = [message(101, WORDLE, SUMMARY)]
+    result = worker.handler({**EVENT, "reason": "remember"}, None)
+    assert result["summaries"] == 1
+    assert discord.replies == [
+        f"Welcome back: re-imported 1 summaries from <#{CHANNEL}>. "
+        "Your results show in /wordbot stats within a minute."
+    ]

@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from wordbot.commands.definitions import DEFAULT_TIMEZONE, timezone_label
 from wordbot.core.analytics.group import (
     AverageLeaderboard,
     CrownLeaderboard,
@@ -73,7 +74,16 @@ def field(name: str, value: str, inline: bool = True) -> dict:
     return {"name": name, "value": value, "inline": inline}
 
 
-def player_embed(stats: PlayerStats, start: date, end: date) -> dict:
+def footer(parts: list[str], timezone: str) -> dict:
+    """The line under an embed. Names the server's timezone unless it's the default."""
+    if timezone != DEFAULT_TIMEZONE:
+        parts = [*parts, f"timezone: {timezone_label(timezone)}"]
+    return {"text": " · ".join(parts)}
+
+
+def player_embed(
+    stats: PlayerStats, start: date, end: date, timezone: str = DEFAULT_TIMEZONE
+) -> dict:
     """One player's all-time card. start and end are the days the server's history covers."""
     win_average = stats.average_win_guesses
     return {
@@ -94,7 +104,7 @@ def player_embed(stats: PlayerStats, start: date, end: date) -> dict:
                 inline=False,
             ),
         ],
-        "footer": {"text": f"All time · {date_range(start, end)} · {FAIL_NOTE}"},
+        "footer": footer(["All time", date_range(start, end), FAIL_NOTE], timezone),
     }
 
 
@@ -103,7 +113,7 @@ def count(n: int, thing: str) -> str:
     return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
-def leaderboard_embed(board: AverageLeaderboard) -> dict:
+def leaderboard_embed(board: AverageLeaderboard, timezone: str = DEFAULT_TIMEZONE) -> dict:
     """Players ranked by average guesses, then who hasn't played enough to be ranked.
 
     The ranks are bold because Discord turns lines starting "1." into a list of its own
@@ -126,14 +136,14 @@ def leaderboard_embed(board: AverageLeaderboard) -> dict:
             waiting.append(f"and {len(board.not_ranked) - MAX_ROWS} more")
         lines += ["", f"Not ranked yet: {', '.join(waiting)}"]
 
-    footer = [f"{count(board.min_games, 'game')} to rank", FAIL_NOTE]
+    notes = [f"{count(board.min_games, 'game')} to rank", FAIL_NOTE]
     if board.start and board.end:  # None when the server has no summaries at all
-        footer.insert(0, date_range(board.start, board.end))
+        notes.insert(0, date_range(board.start, board.end))
     return {
         "title": f"Average leaderboard · {PERIOD_NAMES[board.period]}",
         "color": GREEN,
         "description": "\n".join(lines),
-        "footer": {"text": " · ".join(footer)},
+        "footer": footer(notes, timezone),
     }
 
 
@@ -158,7 +168,12 @@ def streak_text(streak: GroupStreak) -> str:
     return "\n".join(lines)
 
 
-def group_embed(streak: GroupStreak, crowns: CrownLeaderboard, players: Participation) -> dict:
+def group_embed(
+    streak: GroupStreak,
+    crowns: CrownLeaderboard,
+    players: Participation,
+    timezone: str = DEFAULT_TIMEZONE,
+) -> dict:
     """The whole group's card. The streak is all time; the rest covers the chosen period."""
     crown_lines = [f"**{r.rank}.** {plain(r.name)} · {r.crowns}/{r.played}" for r in crowns.rows]
     active_lines = [f"{plain(r.name)} · {count(r.games, 'game')}" for r in players.activity]
@@ -178,5 +193,5 @@ def group_embed(streak: GroupStreak, crowns: CrownLeaderboard, players: Particip
                 inline=False,
             ),
         ],
-        "footer": {"text": f"{PERIOD_NAMES[players.period].capitalize()} · {dates}"},
+        "footer": footer([PERIOD_NAMES[players.period].capitalize(), dates], timezone),
     }

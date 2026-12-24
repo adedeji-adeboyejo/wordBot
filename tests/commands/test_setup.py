@@ -9,8 +9,12 @@ CHANNEL = "223456789012345678"
 APP = "1211781489931452447"
 
 
-def setup_interaction(permissions: str | None = "32", channel: str | None = CHANNEL) -> dict:
+def setup_interaction(
+    permissions: str | None = "32", channel: str | None = CHANNEL, timezone: str | None = None
+) -> dict:
     options = [{"name": "channel", "type": 7, "value": channel}] if channel else []
+    if timezone:
+        options.append({"name": "timezone", "type": 3, "value": timezone})
     interaction = {
         "id": "1577213517625561099",
         "type": 2,
@@ -42,11 +46,23 @@ def test_manage_server_or_administrator_starts_the_worker(started, permissions):
         {
             "guild_id": GUILD,
             "channel_id": CHANNEL,
+            "timezone": "America/Toronto",
             "application_id": APP,
             "interaction_token": "interaction-token",
         }
     ]
     assert reply["data"]["content"].startswith(f"Importing <#{CHANNEL}> history")
+
+
+def test_the_chosen_timezone_goes_to_the_worker_and_into_the_reply(started):
+    reply = dispatch(setup_interaction(timezone="Europe/London"))
+    assert [payload["timezone"] for payload in started] == ["Europe/London"]
+    assert reply["data"]["content"].endswith("Timezone: London / Dublin / Lisbon.")
+
+
+def test_leaving_the_timezone_out_means_toronto(started):
+    reply = dispatch(setup_interaction())
+    assert reply["data"]["content"].endswith("Timezone: Toronto / New York (Eastern).")
 
 
 def test_the_reply_is_private(started):

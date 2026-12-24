@@ -9,6 +9,7 @@ import pytest
 
 from wordbot.adapters.store_dynamo import (
     advance_last_message_id,
+    delete_history,
     get_config,
     guild_pk,
     items_to_summaries,
@@ -179,3 +180,26 @@ def test_last_message_id_only_moves_forward(table):
 def test_advancing_a_server_that_was_never_set_up_does_nothing(table):
     assert advance_last_message_id(table, GUILD, 200) is False
     assert get_config(table, GUILD) is None
+
+
+def test_delete_history_keeps_the_config_row_and_other_servers(table):
+    other = "999999999999999999"
+    for guild_id in (GUILD, other):
+        put_config(table, guild_id, "1", last_message_id=100, timezone="UTC")
+        for summary in fixture_summaries():
+            save_summary(table, guild_id, summary)
+    config, theirs = get_config(table, GUILD), query_items(table, other)
+
+    assert delete_history(table, GUILD) == 23  # 4 days and 19 results
+    assert query_items(table, GUILD) == [config]
+    assert query_items(table, other) == theirs
+    assert delete_history(table, GUILD) == 0
+
+
+def test_delete_history_clears_more_than_one_batch(table):
+    summary = biggest()
+    for days in range(12):
+        later = summary.game_date + timedelta(days=days)
+        save_summary(table, GUILD, replace(summary, game_date=later))
+    assert delete_history(table, GUILD) == 12 * 10  # DynamoDB deletes 25 at a time
+    assert query_items(table, GUILD) == []

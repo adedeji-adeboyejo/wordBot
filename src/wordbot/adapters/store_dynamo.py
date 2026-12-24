@@ -178,10 +178,16 @@ def save_summary(table, guild_id: str, summary: DailySummary) -> bool:
     return True
 
 
-def query_items(table, guild_id: str) -> list[dict]:
-    """Every item for one server, following DynamoDB's pages."""
+def query_items(table, guild_id: str, *, consistent: bool = False) -> list[dict]:
+    """Every item for one server, following DynamoDB's pages.
+
+    consistent=True also sees rows written in the last moment, at twice the read cost.
+    """
     items: list[dict] = []
-    kwargs = {"KeyConditionExpression": Key("PK").eq(guild_pk(guild_id))}
+    kwargs = {
+        "KeyConditionExpression": Key("PK").eq(guild_pk(guild_id)),
+        "ConsistentRead": consistent,
+    }
     while True:
         page = table.query(**kwargs)
         items.extend(page["Items"])
@@ -196,8 +202,22 @@ def load_summaries(table, guild_id: str) -> list[DailySummary]:
 
 
 def get_config(table, guild_id: str) -> dict | None:
-    """The server's config row, or None if it hasn't been set up."""
-    return table.get_item(Key={"PK": guild_pk(guild_id), "SK": "CONFIG"}).get("Item")
+    """The server's config row, or None if it hasn't been set up.
+
+    A consistent read, so the parser never uses the timezone from before a change.
+    """
+    key = {"PK": guild_pk(guild_id), "SK": "CONFIG"}
+    return table.get_item(Key=key, ConsistentRead=True).get("Item")
+
+
+def delete_history(table, guild_id: str) -> int:
+    """Delete a server's day and result rows, keeping its config row. Returns how many."""
+    items = query_items(table, guild_id, consistent=True)
+    keys = [{"PK": i["PK"], "SK": i["SK"]} for i in items if i["SK"] != "CONFIG"]
+    with table.batch_writer() as batch:  # sends 25 at a time and retries what's left over
+        for key in keys:
+            batch.delete_item(Key=key)
+    return len(keys)
 
 
 # --- Server config ----------------------------------------------------------------

@@ -1,13 +1,14 @@
 """The backfill worker: Discord faked in memory, S3 and DynamoDB faked by moto."""
 
 import json
+from datetime import date
 
 import pytest
 
 from wordbot.adapters import discord_rest, secrets
 from wordbot.adapters.discord_rest import DiscordError
-from wordbot.adapters.store_dynamo import get_config
-from wordbot.handlers import worker
+from wordbot.adapters.store_dynamo import get_config, load_summaries, query_items
+from wordbot.handlers import parser_fn, worker
 
 WORDLE = "1211781489931452447"
 PERSON = "100000000000000001"
@@ -90,7 +91,8 @@ def test_a_full_backfill_archives_only_the_wordle_apps_messages(s3, bucket, tabl
     assert result == {"outcome": "done", "read": 4, "saved": 3, "summaries": 2}
     assert archived(s3, bucket) == ["101.json", "103.json", "104.json"]
     assert discord.replies == [
-        f"Imported 2 summaries from <#{CHANNEL}> (4 messages read). New results arrive every hour."
+        f"Imported 2 summaries from <#{CHANNEL}> (4 messages read). "
+        "New results arrive every hour. Timezone: Toronto / New York (Eastern)."
     ]
 
 
@@ -155,3 +157,86 @@ def test_the_interaction_token_is_never_logged(discord, capsys):
     out = capsys.readouterr().out
     assert "interaction-token" not in out
     assert json.loads(out.splitlines()[-1])["outcome"] == "done"
+
+
+# --- Timezones ---
+
+
+def run_setup(s3, bucket, table, timezone: str | None = None) -> None:
+    """Run the worker, then the parser on every archived file, as the S3 trigger does."""
+    worker.handler(EVENT | ({"timezone": timezone} if timezone else {}), None)
+    for item in s3.list_objects_v2(Bucket=bucket)["Contents"]:
+        parser_fn.process(s3, table, bucket, item["Key"])
+
+
+def posted(message_id: int, timestamp: str) -> dict:
+    return message(message_id, WORDLE, SUMMARY) | {"timestamp": timestamp}
+
+
+@pytest.fixture
+def two_days(discord):
+    discord.messages = [
+        posted(101, "2026-12-01T17:00:00+00:00"),  # noon in Toronto: the same day in UTC
+        posted(102, "2026-12-04T03:00:00+00:00"),  # 10 p.m. on the 3rd in Toronto
+    ]
+    return discord
+
+
+def days(table) -> list[date]:
+    return [s.game_date for s in load_summaries(table, GUILD)]
+
+
+def test_the_timezone_is_saved_before_the_first_file(monkeypatch, table, two_days):
+    seen = []
+    monkeypatch.setattr(
+        worker, "put_message", lambda *args: seen.append(get_config(table, GUILD)["timezone"])
+    )
+    worker.handler(EVENT | {"timezone": "UTC"}, None)
+    assert seen == ["UTC", "UTC"]
+    assert two_days.replies[0].endswith("Timezone: UTC.")
+
+
+def test_changing_the_timezone_moves_dates_and_leaves_no_old_days(s3, bucket, table, two_days):
+    toronto = [date(2026, 11, 30), date(2026, 12, 2)]
+    run_setup(s3, bucket, table)
+    assert days(table) == toronto
+    rows = len(query_items(table, GUILD))
+
+    run_setup(s3, bucket, table, "UTC")
+    assert days(table) == [date(2026, 11, 30), date(2026, 12, 3)]
+    assert len(query_items(table, GUILD)) == rows  # no day or result stored twice
+
+    run_setup(s3, bucket, table)  # no timezone: back to Toronto
+    assert days(table) == toronto
+    assert get_config(table, GUILD)["timezone"] == "America/Toronto"
+
+
+def test_the_same_timezone_deletes_nothing(monkeypatch, s3, bucket, table, two_days):
+    run_setup(s3, bucket, table, "UTC")
+    monkeypatch.setattr(worker, "delete_history", lambda *args: pytest.fail("deleted rows"))
+    run_setup(s3, bucket, table, "UTC")
+
+
+def test_a_channel_the_bot_cant_read_keeps_the_old_history(s3, bucket, table, two_days):
+    run_setup(s3, bucket, table)
+    before = query_items(table, GUILD)
+    two_days.denied = 403
+    worker.handler(EVENT | {"timezone": "UTC"}, None)
+    assert query_items(table, GUILD) == before
+
+
+def test_stopping_while_deleting_is_fixed_by_running_setup_again(
+    monkeypatch, s3, bucket, table, two_days
+):
+    run_setup(s3, bucket, table)
+
+    def broken(table, guild_id):
+        raise RuntimeError("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "delete_history", broken)
+        with pytest.raises(RuntimeError):
+            worker.handler(EVENT | {"timezone": "UTC"}, None)
+
+    run_setup(s3, bucket, table, "UTC")
+    assert days(table) == [date(2026, 11, 30), date(2026, 12, 3)]

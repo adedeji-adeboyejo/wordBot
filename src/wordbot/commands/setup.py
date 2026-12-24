@@ -1,4 +1,4 @@
-"""/wordbot setup channel:#wordle registers a server's Wordle channel and imports its history.
+"""/wordbot setup channel:#wordle [timezone] registers a server and imports its Wordle history.
 
 The import takes longer than the 3 seconds Discord waits for a reply, so this only
 checks the request, starts the worker Lambda in the background, and replies at once.
@@ -14,6 +14,9 @@ import json
 import os
 from datetime import datetime
 
+from wordbot.commands.definitions import DEFAULT_TIMEZONE, timezone_label
+from wordbot.commands.server import option_value
+
 ADMINISTRATOR = 1 << 3
 MANAGE_GUILD = 1 << 5
 
@@ -26,15 +29,6 @@ def can_set_up(interaction: dict) -> bool:
     """Whether the member who ran the command has Manage Server or Administrator."""
     permissions = int((interaction.get("member") or {}).get("permissions") or 0)
     return bool(permissions & (MANAGE_GUILD | ADMINISTRATOR))
-
-
-def channel_option(interaction: dict) -> str | None:
-    """The channel ID picked in the command's `channel` option."""
-    subcommand = ((interaction.get("data") or {}).get("options") or [{}])[0]
-    for option in subcommand.get("options") or []:
-        if option.get("name") == "channel":
-            return option.get("value")
-    return None
 
 
 def start_worker(payload: dict) -> None:
@@ -54,15 +48,17 @@ def run(interaction: dict, now: datetime) -> str:
         return "Run setup in a server, not in a direct message."
     if not can_set_up(interaction):
         return "Only people with Manage Server can run setup."
-    channel_id = channel_option(interaction)
+    channel_id = option_value(interaction, "channel")
     if not channel_id:
         return "Pick the Wordle app's channel, for example `/wordbot setup channel:#wordle`."
+    timezone = option_value(interaction, "timezone") or DEFAULT_TIMEZONE
 
     try:
         start_worker(
             {
                 "guild_id": guild_id,
                 "channel_id": channel_id,
+                "timezone": timezone,
                 "application_id": interaction.get("application_id"),
                 "interaction_token": interaction.get("token"),
             }
@@ -79,4 +75,7 @@ def run(interaction: dict, now: datetime) -> str:
         )
 
     log(level="info", outcome="worker_started", guild_id=guild_id, channel_id=channel_id)
-    return f"Importing <#{channel_id}> history… I'll update this message when it's done."
+    return (
+        f"Importing <#{channel_id}> history… I'll update this message when it's done. "
+        f"Timezone: {timezone_label(timezone)}."
+    )

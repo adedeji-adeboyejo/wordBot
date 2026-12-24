@@ -26,4 +26,4 @@ def run(interaction: dict, now: datetime) -> Reply:
         return Reply(NO_RESULTS, private=True, items=server.items)
 
     start, end = period_bounds(server.summaries, "all")
-    return Reply(embed=player_embed(stats, start, end), items=server.items)
+    return Reply(embed=player_embed(stats, start, end, server.timezone), items=server.items)

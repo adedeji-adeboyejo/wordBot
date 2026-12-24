@@ -4,8 +4,7 @@ Last updated: 23 December 2026
 
 wordbot is a Discord bot that turns the Wordle app's daily group summaries into stats
 for the server they're posted in. This page says what it stores, why, where, for how
-long, and how to have it removed. wordbot is a personal project run by its developer
-([adedeji-adeboyejo on GitHub](https://github.com/adedeji-adeboyejo/wordBot)); it isn't
+long, and how to have it removed. wordbot is a personal project; it isn't
 made by, or connected with, The New York Times or Discord.
 
 ## What wordbot stores

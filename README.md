@@ -9,6 +9,8 @@ stats, with slash commands.
 
 ## Getting started
 
+Try it here: https://discord.com/oauth2/authorize?client_id=1577087484045697077&scope=bot+applications.commands&permissions=66560
+ 
 1. Add wordbot to your server with its invite link. It only asks to view channels and read
    message history.
 2. An admin (anyone with Manage Server) runs `/wordbot setup channel:#wordle`, picking the

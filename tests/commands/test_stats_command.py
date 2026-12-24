@@ -55,8 +55,8 @@ def test_a_card_counted_by_hand(stored_guild):
     assert embed["title"] == "player5's Wordle stats"
     assert fields["Games"] == "4"
     assert fields["Solved"] == "4 (100%)"
-    assert fields["Average"] == "4.25"
-    assert fields["Crowns"] == "3/4"
+    assert fields["Average guesses"] == "4.25"
+    assert fields["Crowns (wins)"] == "3/4"
     assert embed["footer"]["text"].startswith("All time · Sun 16 Aug to Mon 30 Nov 2026")
 
 

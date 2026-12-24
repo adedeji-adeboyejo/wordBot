@@ -54,7 +54,7 @@ def test_all_time_checked_by_hand(stored_guild):
     assert fields["Channel streak (all time)"] == (
         "**108 days** now, 108 days longest\nNo breaks on record"
     )
-    assert fields["Crowns"].splitlines() == [
+    assert fields["Crowns (wins)"].splitlines() == [
         "**1.** player5 · 3/4",
         "**2.** player11 · 1/1",
         "**2.** player1 · 1/2",

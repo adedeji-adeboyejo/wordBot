@@ -12,6 +12,7 @@ from wordbot.commands.render import (
     leaderboard_embed,
     plain,
     player_embed,
+    short_name,
 )
 from wordbot.core.analytics.group import (
     ActivityRow,
@@ -87,21 +88,22 @@ def test_the_player_card():
         "Games": "40",
         "Solved": "38 (95%)",
         "Failed": "2 (5%)",
-        "Average": "3.95",
-        "Win average": "3.79",
-        "Crowns": "10/40",
+        "Average guesses": "3.95",
+        "Average guesses when solved": "3.79",
+        "Crowns (wins)": "10/40",
         "Play streak": "5 now, 12 longest",
-        "Win streak": "9 longest",
+        "Solve streak": "9 longest",
     }
     assert graph == f"```\n{distribution_bars(ADA.distribution)}\n```"
     assert embed["footer"]["text"] == (
-        "All time · Mon 17 Aug to Sat 19 Dec 2026 · a fail counts as 7"
+        "All time · Mon 17 Aug to Sat 19 Dec 2026 · a fail counts as 7 guesses"
     )
 
 
-def test_a_player_who_never_solved_one_has_no_win_average():
+def test_a_player_who_never_solved_one_has_no_solved_average():
     embed = player_embed(replace(ADA, average_win_guesses=None), START, END)
-    assert {f["name"]: f["value"] for f in embed["fields"]}["Win average"] == "-"
+    fields = {f["name"]: f["value"] for f in embed["fields"]}
+    assert fields["Average guesses when solved"] == "-"
 
 
 @pytest.mark.parametrize(
@@ -141,24 +143,61 @@ def test_the_leaderboard_matches_the_design_doc():
     )
     assert embed["title"] == "Average leaderboard · this week"
     assert embed["description"].splitlines() == [
-        "**1.** Ada · **3.40** over 5 games · 100% solved",
-        "**2.** Tobi · **3.75** over 4 games · 100% solved",
-        "**2.** Kemi · **3.75** over 4 games · 75% solved",
-        "**4.** Sam · **4.33** over 3 games · 100% solved",
+        "```",
+        " #  Player        Avg guesses  Games  Solved",
+        " 1  Ada                  3.40      5    100%",
+        " 2  Tobi                 3.75      4    100%",
+        " 2  Kemi                 3.75      4     75%",
+        " 4  Sam                  4.33      3    100%",
+        "```",
         "",
         "Not ranked yet: Cy (2 games), Bo (1 game)",
     ]
     assert embed["footer"]["text"] == (
-        "Mon 14 Dec to Sat 19 Dec 2026 · 3 games to rank · a fail counts as 7"
+        "Mon 14 Dec to Sat 19 Dec 2026 · 3 games to rank · a fail counts as 7 guesses"
     )
 
 
-@pytest.mark.parametrize(("players", "last"), [(15, "**15.**"), (16, "and 1 more")])
+def table_lines(embed: dict) -> list[str]:
+    """The rows inside the leaderboard's code block, header first."""
+    lines = embed["description"].splitlines()
+    return lines[lines.index("```") + 1 : lines.index("```", 1)]
+
+
+def test_every_table_row_lines_up_with_the_header():
+    rows = [row(1, "Ada", 5, 3.4), row(12, "A much longer name", 1000, 7.0, 0.0)]
+    lines = table_lines(leaderboard_embed(board(rows)))
+    assert {len(line) for line in lines} == {44}  # every row as wide as the header
+    header = lines[0]
+    for line in lines[1:]:  # numbers end where their column's heading ends
+        for heading in ("Avg guesses", "Games", "Solved"):
+            end = header.index(heading) + len(heading)
+            assert line[end - 1] != " " and (end == len(line) or line[end] == " ")
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Ada", "Ada"),
+        ("Twelve chars", "Twelve chars"),
+        ("Thirteen char", "Thirteen ch…"),
+        ("x_ada_x", "x_ada_x"),  # a code block shows it as typed: no escaping
+        ("ada`s", "ada's"),  # a backtick would end the code block
+        ("Ada\nBo", "Ada Bo"),
+    ],
+)
+def test_short_names(name, shown):
+    assert short_name(name) == shown
+
+
+@pytest.mark.parametrize(("players", "last"), [(15, "```"), (16, "and 1 more")])
 def test_a_long_board_stops_at_15(players, last):
     rows = [row(i, f"p{i}", 5, 3 + i / 100) for i in range(1, players + 1)]
-    lines = leaderboard_embed(board(rows))["description"].splitlines()
-    assert lines[14].startswith("**15.** p15")
-    assert lines[-1].startswith(last)
+    embed = leaderboard_embed(board(rows))
+    table = table_lines(embed)
+    assert len(table) == 16  # the header and 15 players
+    assert table[-1].startswith("15  p15")
+    assert embed["description"].splitlines()[-1] == last
 
 
 def test_the_longest_possible_board_fits_in_an_embed():
@@ -167,6 +206,11 @@ def test_the_longest_possible_board_fits_in_an_embed():
     embed = leaderboard_embed(board(rows, not_ranked=[(name, 1000)] * 60))
     assert len(embed["description"]) <= 4096  # Discord's limit for a description
     assert embed["description"].count("and ") == 2
+
+
+def test_every_reply_with_averages_says_what_a_fail_counts_as():
+    for embed in (player_embed(ADA, START, END), leaderboard_embed(board())):
+        assert embed["footer"]["text"].endswith("a fail counts as 7 guesses")
 
 
 @pytest.mark.parametrize(
@@ -215,14 +259,14 @@ def test_group_lists_stop_at_five_and_fit_the_longest_names():
     crowns = [CrownRow(i, f"id:{i}", name, 1000, 1000) for i in range(1, 8)]
     activity = [ActivityRow(f"id:{i}", name, 1000) for i in range(1, 6)]
     fields = group_card(crowns=crowns, activity=activity)
-    assert len(fields["Crowns"].splitlines()) == 6
-    assert fields["Crowns"].endswith("and 2 more")
+    assert len(fields["Crowns (wins)"].splitlines()) == 6
+    assert fields["Crowns (wins)"].endswith("and 2 more")
     assert len(fields["Most active"].splitlines()) == 5
 
 
 def test_a_period_where_everyone_failed_has_no_crowns():
     fields = group_card()
-    assert fields["Crowns"] == "No crowns yet"
+    assert fields["Crowns (wins)"] == "No crowns yet"
     assert fields["Players"] == "1.0 a day on average\nBusiest: Tue 1 Dec 2026, 1 player"
 
 

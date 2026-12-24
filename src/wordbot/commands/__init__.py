@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wordbot.commands import forget, group, leaderboard, ping, setup, stats
+from wordbot.commands import help as help_command
 from wordbot.commands.render import Reply
 
 CHANNEL_MESSAGE_WITH_SOURCE = 4  # response type: reply to the command with a message
@@ -26,10 +27,11 @@ SUBCOMMANDS = {
     "group": group.run,
     "forget-me": forget.run_forget,
     "remember-me": forget.run_remember,
+    "help": help_command.run,
 }
 
 # Always private. Other commands reply to the whole channel, except for their errors.
-PRIVATE = {"ping", "setup", "forget-me", "remember-me"}
+PRIVATE = {"ping", "setup", "forget-me", "remember-me", "help"}
 
 SOMETHING_WENT_WRONG = "Something went wrong; it's been logged."
 

@@ -14,6 +14,7 @@ GOOD = {
     "DISCORD_GUILD_ID": "123456789012345678",
     "WORDLE_CHANNEL_ID": "123456789012345679",
     "WORDLE_APP_ID": "1211781489931452447",
+    "ALERT_EMAIL": "deji@example.com",
 }
 
 
@@ -33,6 +34,9 @@ def test_good_values_pass(name):
         ("DISCORD_GUILD_ID", "12345678901234567x", "17 to 20 digits"),
         ("WORDLE_APP_ID", "1234", "17 to 20 digits"),
         ("WORDLE_CHANNEL_ID", "1234 5678", "placeholder"),
+        ("ALERT_EMAIL", "deji.example.com", "an email address"),
+        ("ALERT_EMAIL", "deji@example", "an email address"),
+        ("ALERT_EMAIL", "<your email>", "placeholder"),
         ("DISCORD_APPLICATION_ID", "", "missing"),
         ("DISCORD_APPLICATION_ID", "   ", "missing"),
     ],

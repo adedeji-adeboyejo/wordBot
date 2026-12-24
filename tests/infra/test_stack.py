@@ -20,7 +20,13 @@ from wordbot_stack import WordbotStack  # noqa: E402
 @pytest.fixture(scope="module")
 def template() -> Template:
     app = cdk.App(context={"aws:cdk:bundling-stacks": []})  # skip bundling in tests
-    stack = WordbotStack(app, "Test", public_key="ab" * 32, wordle_app_id="1211781489931452447")
+    stack = WordbotStack(
+        app,
+        "Test",
+        public_key="ab" * 32,
+        wordle_app_id="1211781489931452447",
+        alert_email="deji@example.com",
+    )
     return Template.from_stack(stack)
 
 
@@ -294,3 +300,49 @@ def test_interactions_lambda_knows_the_table(template):
     ]
     [table_id] = template.find_resources("AWS::DynamoDB::Table")
     assert variables["TABLE_NAME"] == {"Ref": table_id}
+
+
+def test_errors_go_to_an_email_topic(template):
+    [subscription] = template.find_resources("AWS::SNS::Subscription").values()
+    assert subscription["Properties"]["Protocol"] == "email"
+    assert subscription["Properties"]["Endpoint"] == "deji@example.com"
+
+
+def test_every_log_group_counts_its_error_lines(template):
+    filters = [f["Properties"] for f in template.find_resources("AWS::Logs::MetricFilter").values()]
+    assert len(filters) == len(wordbot_functions(template))
+    for f in filters:
+        assert f["FilterPattern"] == '{ $.level = "error" }'
+        [transformation] = f["MetricTransformations"]
+        assert transformation["MetricNamespace"] == "wordbot"
+        assert transformation["MetricName"] == "ErrorLines"
+        assert transformation["MetricValue"] == "1"
+
+
+def test_one_alarm_adds_up_every_kind_of_error(template):
+    [alarm] = [a["Properties"] for a in template.find_resources("AWS::CloudWatch::Alarm").values()]
+    assert alarm["AlarmName"] == "wordbot-errors"
+    assert alarm["Threshold"] == 1
+    assert alarm["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"
+    assert alarm["EvaluationPeriods"] == 1
+    assert alarm["TreatMissingData"] == "notBreaching"
+
+    queries = {q["Id"]: q for q in alarm["Metrics"]}
+    [expression] = [q["Expression"] for q in queries.values() if "Expression" in q]
+    counted = {
+        q["MetricStat"]["Metric"]["MetricName"] for q in queries.values() if "MetricStat" in q
+    }
+    assert counted == {"Errors", "ErrorLines"}
+    errors = [q for q in queries.values() if "MetricStat" in q]
+    assert len(errors) == len(wordbot_functions(template)) + 1  # each Lambda, and error lines
+    for q in errors:
+        assert f"FILL({q['Id']}, 0)" in expression
+        assert q["MetricStat"]["Stat"] == "Sum"
+        assert q["MetricStat"]["Period"] == 300
+
+
+def test_the_alarm_emails_when_it_goes_off_and_when_it_clears(template):
+    [alarm] = [a["Properties"] for a in template.find_resources("AWS::CloudWatch::Alarm").values()]
+    [topic] = template.find_resources("AWS::SNS::Topic")
+    assert alarm["AlarmActions"] == [{"Ref": topic}]
+    assert alarm["OKActions"] == [{"Ref": topic}]

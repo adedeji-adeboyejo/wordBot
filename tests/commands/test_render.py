@@ -224,3 +224,21 @@ def test_a_period_where_everyone_failed_has_no_crowns():
     fields = group_card()
     assert fields["Crowns"] == "No crowns yet"
     assert fields["Players"] == "1.0 a day on average\nBusiest: Tue 1 Dec 2026, 1 player"
+
+
+def test_footers_name_the_timezone_only_when_it_isnt_toronto():
+    streak = GroupStreak(current=1, longest=1, as_of=DEC_19, breaks=())
+    crowns = CrownLeaderboard("month", DEC_1, DEC_19, ())
+    players = Participation("month", DEC_1, DEC_19, 1, ((DEC_1, 1),), 1.0, (DEC_1, 1), ())
+    cards = [
+        lambda *zone: player_embed(ADA, START, END, *zone),
+        lambda *zone: leaderboard_embed(board(), *zone),
+        lambda *zone: group_embed(streak, crowns, players, *zone),
+    ]
+    for card in cards:
+        plain_footer = card()["footer"]["text"]
+        assert "timezone" not in plain_footer
+        assert card("America/Toronto")["footer"]["text"] == plain_footer
+        assert card("Europe/London")["footer"]["text"] == (
+            f"{plain_footer} · timezone: London / Dublin / Lisbon"
+        )

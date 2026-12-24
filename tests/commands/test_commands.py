@@ -3,12 +3,14 @@
 import json
 import re
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from wordbot import commands
+from wordbot.adapters import store_dynamo
 from wordbot.commands import EPHEMERAL, SUBCOMMANDS, dispatch
-from wordbot.commands.definitions import COMMANDS
+from wordbot.commands.definitions import COMMANDS, DEFAULT_TIMEZONE, TIMEZONE_CHOICES
 from wordbot.commands.ping import created_at
 from wordbot.commands.render import Reply
 
@@ -54,11 +56,33 @@ def test_wordbot_is_one_command_with_a_subcommand_per_feature():
 
 def test_setup_asks_for_a_text_channel():
     setup = next(o for o in COMMANDS[0]["options"] if o["name"] == "setup")
-    [channel] = setup["options"]
+    channel = setup["options"][0]
     assert channel["name"] == "channel"
     assert channel["type"] == 7  # CHANNEL
     assert channel["required"] is True
     assert channel["channel_types"] == [0]  # ordinary text channels
+
+
+def test_setup_takes_an_optional_timezone():
+    setup = next(o for o in COMMANDS[0]["options"] if o["name"] == "setup")
+    timezone = setup["options"][1]
+    assert timezone["name"] == "timezone"
+    assert timezone["type"] == 3  # STRING
+    assert timezone["required"] is False
+    assert len(timezone["choices"]) == 25  # Discord's limit
+
+
+def test_every_timezone_choice_is_a_real_timezone():
+    for choice in TIMEZONE_CHOICES:
+        ZoneInfo(choice["value"])  # raises if there's no such zone
+        assert 1 <= len(choice["name"]) <= 100
+    assert len({c["value"] for c in TIMEZONE_CHOICES}) == len(TIMEZONE_CHOICES)
+    assert len({c["name"] for c in TIMEZONE_CHOICES}) == len(TIMEZONE_CHOICES)
+
+
+def test_the_default_timezone_is_the_same_everywhere():
+    # definitions.py has its own copy so commands start without importing boto3
+    assert DEFAULT_TIMEZONE == store_dynamo.DEFAULT_TIMEZONE == TIMEZONE_CHOICES[0]["value"]
 
 
 def test_stats_takes_an_optional_player():

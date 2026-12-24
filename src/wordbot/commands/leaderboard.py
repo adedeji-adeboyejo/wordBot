@@ -21,4 +21,4 @@ def run(interaction: dict, now: datetime) -> Reply:
     board = average_leaderboard(
         server.summaries, option_value(interaction, "period") or DEFAULT_PERIOD
     )
-    return Reply(embed=leaderboard_embed(board), items=server.items)
+    return Reply(embed=leaderboard_embed(board, server.timezone), items=server.items)

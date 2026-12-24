@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass
 from functools import cache
 
+from wordbot.commands.definitions import DEFAULT_TIMEZONE
 from wordbot.core.analytics import prepare
 from wordbot.core.models import DailySummary
 
@@ -22,6 +23,10 @@ class Server:
     config: dict
     summaries: list[DailySummary]  # prepared: oldest first, one per day, names linked
     items: int  # rows read, for the log line
+
+    @property
+    def timezone(self) -> str:
+        return self.config.get("timezone") or DEFAULT_TIMEZONE
 
 
 @cache  # one connection for the life of the Lambda container

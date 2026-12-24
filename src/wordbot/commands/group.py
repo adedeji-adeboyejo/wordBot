@@ -27,5 +27,6 @@ def run(interaction: dict, now: datetime) -> Reply:
         group_streak(server.summaries),  # always all time: a streak doesn't stop at a month
         crown_leaderboard(server.summaries, period),
         participation(server.summaries, period),
+        server.timezone,
     )
     return Reply(embed=embed, items=server.items)

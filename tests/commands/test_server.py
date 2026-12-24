@@ -2,8 +2,10 @@
 
 from datetime import date
 
-from wordbot.adapters.store_dynamo import load_summaries, query_items
-from wordbot.commands import server
+import pytest
+
+from wordbot.adapters.store_dynamo import load_summaries, put_config, query_items
+from wordbot.commands import dispatch, server
 from wordbot.commands.server import load_server, option_value
 from wordbot.core.analytics import prepare
 
@@ -43,3 +45,16 @@ def test_option_value_reads_the_subcommands_options():
     assert option_value(interaction, "player") == "42"
     assert option_value(interaction, "period") is None
     assert option_value({"data": {"options": [{"name": "stats", "type": 1}]}}, "player") is None
+
+
+@pytest.mark.parametrize("subcommand", ["stats", "leaderboard", "group"])
+def test_every_stats_command_shows_a_servers_own_timezone(stored_guild, table, subcommand):
+    put_config(table, stored_guild, "1", last_message_id=1, timezone="Asia/Tokyo")
+    interaction = {
+        "id": "1577213517625561099",
+        "guild_id": stored_guild,
+        "member": {"user": {"id": "100000000000000001"}},
+        "data": {"name": "wordbot", "options": [{"name": subcommand, "type": 1}]},
+    }
+    [embed] = dispatch(interaction)["data"]["embeds"]
+    assert embed["footer"]["text"].endswith("timezone: Tokyo / Seoul")

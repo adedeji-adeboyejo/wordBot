@@ -1,15 +1,18 @@
 """Lambda entry point started by /wordbot setup: import a channel's whole Wordle history.
 
-The event carries the server, the channel, and the interaction's application ID and
+The event carries the server, the channel, its timezone, and the interaction's application ID and
 token, which let the worker edit setup's "Importing…" reply when it's done.
 
 1. Read the channel's newest message. If the bot can't (403, 404), edit the reply to
    say which permission is missing, and stop.
-2. Write the server's config row, with last_message_id = that newest message, so the
-   hourly collector reads forward from there.
-3. Page back through the channel 100 messages at a time, saving the Wordle app's to S3
+2. If the server's timezone is changing, delete its day and result rows, since their
+   dates were worked out in the old one. Deleting comes before the new config row, so if
+   the worker stops in between, running setup again still sees the change and clears them.
+3. Write the server's config row, with the timezone the parser will use, and with
+   last_message_id = that newest message, so the hourly collector reads on from there.
+4. Page back through the channel 100 messages at a time, saving the Wordle app's to S3
    (the parser Lambda turns them into rows) and recording the cursor after each page.
-4. Mark the backfill done and edit the reply with how many summaries it found.
+5. Mark the backfill done and edit the reply with how many summaries it found.
 
 Saving is idempotent, so running setup again re-imports without duplicates. The
 interaction token is never logged.
@@ -27,7 +30,15 @@ import boto3
 from wordbot.adapters import discord_rest, secrets
 from wordbot.adapters.archive_s3 import put_message
 from wordbot.adapters.discord_rest import PAGE_SIZE, DiscordError
-from wordbot.adapters.store_dynamo import mark_backfill_done, put_config, set_backfill_cursor
+from wordbot.adapters.store_dynamo import (
+    DEFAULT_TIMEZONE,
+    delete_history,
+    get_config,
+    mark_backfill_done,
+    put_config,
+    set_backfill_cursor,
+)
+from wordbot.commands.definitions import timezone_label
 from wordbot.core.parser import is_summary
 from wordbot.core.snowflakes import snowflake_at
 
@@ -37,7 +48,7 @@ NO_ACCESS = (
 )
 DONE = (
     "Imported {summaries} summaries from <#{channel}> ({read:,} messages read). "
-    "New results arrive every hour."
+    "New results arrive every hour. Timezone: {timezone}."
 )
 STOPPED = "The import of <#{channel}> stopped partway. Run setup again to finish it."
 
@@ -63,7 +74,7 @@ def reply(event: dict, content: str) -> None:
         log(level="warning", outcome="reply_not_edited", status=error.status)
 
 
-def backfill(token, s3, bucket, table, guild_id, channel_id, wordle_app_id) -> dict:
+def backfill(token, s3, bucket, table, guild_id, channel_id, timezone, wordle_app_id) -> dict:
     """Import one channel. Returns counts, or {"outcome": "no_access"}."""
     try:
         newest = discord_rest.newest_message_id(token, channel_id)
@@ -73,7 +84,11 @@ def backfill(token, s3, bucket, table, guild_id, channel_id, wordle_app_id) -> d
         raise
 
     start = int(newest) if newest else snowflake_at(datetime.now(UTC))
-    put_config(table, guild_id, channel_id, last_message_id=start)
+    old = get_config(table, guild_id)
+    if old and (old.get("timezone") or DEFAULT_TIMEZONE) != timezone:
+        deleted = delete_history(table, guild_id)
+        log(level="info", outcome="timezone_changed", guild_id=guild_id, rows_deleted=deleted)
+    put_config(table, guild_id, channel_id, last_message_id=start, timezone=timezone)
 
     read = saved = summaries = 0
     before = None
@@ -97,6 +112,7 @@ def backfill(token, s3, bucket, table, guild_id, channel_id, wordle_app_id) -> d
 def handler(event: dict, context) -> dict:
     s3, table = aws()
     guild_id, channel_id = event["guild_id"], event["channel_id"]
+    timezone = event.get("timezone") or DEFAULT_TIMEZONE
     try:
         result = backfill(
             secrets.bot_token(),
@@ -105,6 +121,7 @@ def handler(event: dict, context) -> dict:
             table,
             guild_id,
             channel_id,
+            timezone,
             os.environ["WORDLE_APP_ID"],
         )
     except Exception:
@@ -116,5 +133,5 @@ def handler(event: dict, context) -> dict:
     if result["outcome"] == "no_access":
         reply(event, NO_ACCESS.format(channel=channel_id))
     else:
-        reply(event, DONE.format(channel=channel_id, **result))
+        reply(event, DONE.format(channel=channel_id, timezone=timezone_label(timezone), **result))
     return result
